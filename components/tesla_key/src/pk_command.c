@@ -105,10 +105,16 @@ const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *p
         return pk_copy(why);
     }
     if (action == PK_ACTION_CHARGE_PORT_CLOSE) {
-        bool awake = !(app->vcsec_status_valid && app->vcsec_asleep);
-        /* C06 + Item 17: never close if plugged in, plug state unknown, or
-         * vehicle is not AWAKE (BodyControllerState latches closed while asleep). */
-        if (!awake || app->caps.cable_connected != PK_CAP_NO) {
+        bool awake = app->vcsec_status_valid && !app->vcsec_asleep;
+        /* Item 17: when VCSEC status is unconfirmed or vehicle is asleep,
+         * never trust latched closed/unplugged state or misattribute to cable. */
+        if (!awake) {
+            why = PK_MSG_UNQUALIFIED;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
+        /* C06: never close if plugged in or plug state unknown. */
+        if (app->caps.cable_connected != PK_CAP_NO) {
             why = PK_MSG_CABLE;
             pk_app_set_msg(app, why);
             return pk_copy(why);
@@ -125,10 +131,17 @@ const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *p
         }
     }
     if (action == PK_ACTION_CHARGE_PORT_OPEN) {
-        bool awake = !(app->vcsec_status_valid && app->vcsec_asleep);
-        /* C06 + Item 17: never risk opening if car wash mode is active or
-         * unconfirmed, or if vehicle is not AWAKE. */
-        if (!awake || app->caps.car_wash != PK_CAP_NO) {
+        bool awake = app->vcsec_status_valid && !app->vcsec_asleep;
+        /* Item 17: when VCSEC status is unconfirmed or vehicle is asleep,
+         * report honest unconfirmed state rather than car wash mode. */
+        if (!awake) {
+            why = PK_MSG_UNQUALIFIED;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
+        /* Only block with PK_MSG_CAR_WASH when car wash mode is actually
+         * confirmed active; default unassigned PK_CAP_UNKNOWN must not block OPEN. */
+        if (app->caps.car_wash == PK_CAP_YES) {
             why = PK_MSG_CAR_WASH;
             pk_app_set_msg(app, why);
             return pk_copy(why);
@@ -334,10 +347,12 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     /* Check-before-act: a park-gated gesture is frozen here and a single
      * drive-state read decides it. The user never has to perform a separate
      * "qualification" step, and a stale grant cannot silently block a command
-     * that the car would allow. */
-    if (!app->has_deferred && app->connected && app->paired &&
+     * that the car would allow. Also applies after a wake-then settle when
+     * the deferred park-gated intent still needs fresh Park proof. */
+    if (app->connected && app->paired &&
         !pk_app_known_motion(app) &&
-        pk_action_is_park_gated(intent->action) && !pk_app_park_fresh(app)) {
+        pk_action_is_park_gated(intent->action) && !pk_app_park_fresh(app) &&
+        (!app->has_deferred || app->wake_spent)) {
         pk_intent_t frozen = *intent;
         if (pk_app_request_qualification(app, false, false)) {
             app->deferred = frozen;

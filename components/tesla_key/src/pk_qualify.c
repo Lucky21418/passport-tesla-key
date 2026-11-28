@@ -453,6 +453,11 @@ bool pk_app_qualification_result(pk_app_t *app, const pk_qualify_sample_t *s)
     lock_proof = s->locked_present && s->clock_verified &&
                  s->adapter_verified && s->lock_sample_present;
 
+    if (s->adapter_verified && s->clock_verified && s->sample_present) {
+        app->vcsec_status_valid = true;
+        app->vcsec_asleep = false;
+    }
+
     pk_grant_clear(&app->grant);
     app->grant.scope = pk_app_scope(app);
     app->grant.read_id = s->request_id;

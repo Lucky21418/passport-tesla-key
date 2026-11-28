@@ -4161,11 +4161,11 @@ static void test_pro_charge_port_c06_and_item17(void)
     int i;
 
     /* 1. Real navigation: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x4 -> PORT -> short DOT opens
-     * in-page editor with unselected target (PK_CAP_UNKNOWN), 0 writes, no wake. */
+     * in-page editor with unselected target (PK_CAP_UNKNOWN), 0 writes, no wake.
+     * Note: car_wash is intentionally left at default PK_CAP_UNKNOWN (never hand-set to NO). */
     setup_connected_main_for_keys(&app, &ad, &btn);
     app.vcsec_status_valid = true;
     app.vcsec_asleep = false;
-    app.caps.car_wash = PK_CAP_NO;
     app.caps.cable_connected = PK_CAP_NO;
     app.caps.port_open = PK_CAP_NO;
     app.has_grant = true;
@@ -4203,7 +4203,8 @@ static void test_pro_charge_port_c06_and_item17(void)
     expect(g_cap_writes == 0 && !app.has_pending,
            "port-c06: unselected 1.2s hold refuses with 0 writes");
 
-    /* Select OPEN via DOWN -> short DOT refused -> 1.2s hold sends single CHARGE_PORT_OPEN. */
+    /* Select OPEN via DOWN -> short DOT refused -> 1.2s hold sends single CHARGE_PORT_OPEN
+     * even with default unassigned car_wash == PK_CAP_UNKNOWN. */
     (void)pk_app_button_edge(&app, 4400u, PK_KEY_DOWN, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 4450u, PK_KEY_DOWN, PK_EDGE_RELEASE);
     expect(app.draft.bool_enabled == PK_CAP_YES, "port-c06: arrow selects explicit OPEN");
@@ -4222,7 +4223,7 @@ static void test_pro_charge_port_c06_and_item17(void)
     (void)pk_app_button_edge(&app, 6350u, PK_KEY_DOT, PK_EDGE_RELEASE);
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN &&
                app.edit_open && app.edit_key == PK_SETTING_PORT,
-           "port-c06: 1.2s hold after explicit OPEN sends single ChargePortOpen and keeps confirm state");
+           "port-c06: 1.2s hold after explicit OPEN sends single ChargePortOpen with default car_wash");
     (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
 
     /* Select CLOSE via DOWN -> 1.2s hold sends single CHARGE_PORT_CLOSE when port_open == YES. */
@@ -4257,7 +4258,6 @@ static void test_pro_charge_port_c06_and_item17(void)
     app.page = PK_PAGE_SETTINGS;
     app.vcsec_status_valid = true;
     app.vcsec_asleep = false;
-    app.caps.car_wash = PK_CAP_NO;
     app.caps.cable_connected = PK_CAP_NO;
     app.caps.port_open = PK_CAP_NO;
     app.moving = true;
@@ -4275,7 +4275,7 @@ static void test_pro_charge_port_c06_and_item17(void)
                app.message == PK_MSG_UNQUALIFIED && g_cap_writes == 0,
            "port-d09: motion unknown blocks ChargePortOpen until qualified Park");
 
-    /* 3. C06: cable plugged or cable unknown blocks CLOSE; car wash or unknown blocks OPEN. */
+    /* 3. C06: cable plugged or cable unknown blocks CLOSE; confirmed car wash blocks OPEN. */
     app.has_grant = true;
     app.grant.proof = true;
     app.grant.parked = true;
@@ -4293,23 +4293,80 @@ static void test_pro_charge_port_c06_and_item17(void)
            "port-c06: unknown cable blocks ChargePortClose");
 
     app.caps.port_open = PK_CAP_NO;
-    app.caps.car_wash = PK_CAP_UNKNOWN;
+    app.caps.car_wash = PK_CAP_YES;
     expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
                app.message == PK_MSG_CAR_WASH,
-           "port-c06: unconfirmed car wash blocks ChargePortOpen");
+           "port-c06: confirmed car wash blocks ChargePortOpen with PK_MSG_CAR_WASH");
+    app.caps.car_wash = PK_CAP_UNKNOWN;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) == NULL,
+           "port-c06: default unknown car_wash does not block ChargePortOpen");
 
-    /* 4. Item 17: non-AWAKE latched state must never be trusted to allow CLOSE or risky OPEN. */
-    app.vcsec_status_valid = true;
-    app.vcsec_asleep = true;
+    /* 4. Item 17: unconfirmed VCSEC status (!vcsec_status_valid) or asleep must report
+     * PK_MSG_UNQUALIFIED (never cable/car_wash/already-at-target). */
+    app.vcsec_status_valid = false;
+    app.vcsec_asleep = false;
     app.caps.port_open = PK_CAP_NO;
     app.caps.cable_connected = PK_CAP_NO;
-    app.caps.car_wash = PK_CAP_NO;
     expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
-               app.message == PK_MSG_CABLE,
-           "port-item17: non-AWAKE latched closed/unplugged cannot allow ChargePortClose");
+               app.message == PK_MSG_UNQUALIFIED,
+           "port-item17: !vcsec_status_valid refuses CLOSE with PK_MSG_UNQUALIFIED");
     expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
-               app.message == PK_MSG_CAR_WASH,
-           "port-item17: non-AWAKE latched state cannot allow risky ChargePortOpen");
+               app.message == PK_MSG_UNQUALIFIED,
+           "port-item17: !vcsec_status_valid refuses OPEN with PK_MSG_UNQUALIFIED");
+
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = true;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_UNQUALIFIED,
+           "port-item17: asleep refuses CLOSE with PK_MSG_UNQUALIFIED (not cable)");
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
+               app.message == PK_MSG_UNQUALIFIED,
+           "port-item17: asleep refuses OPEN with PK_MSG_UNQUALIFIED (not car wash)");
+
+    /* 5. D08: 1.2s-confirmed OPEN while asleep uses 1 approved wake -> qualify -> single submit. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_PORT;
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = true;
+    app.has_grant = false;
+    pk_app_begin_editor(&app, PK_SETTING_PORT);
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+
+    (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 2000u + 1200u);
+    (void)pk_app_button_edge(&app, 3250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_VCSEC_WAKE_ONCE &&
+               app.has_pending && app.pending.kind == PK_PENDING_WAKE_THEN && app.has_deferred,
+           "port-d08: 1.2s-confirmed OPEN while asleep starts 1 approved VCSEC wake");
+
+    /* Wake settles -> enters qualification read (does not get blocked by stale vcsec_asleep). */
+    app.pending.qphase = 1;
+    app.pending.deadline = app.now;
+    pk_app_tick(&app, app.now + 1u);
+    expect(g_cap_writes == 2 && g_cap_frame.action == PK_ACTION_GET_QUALIFICATION &&
+               app.has_pending && app.pending.kind == PK_PENDING_QUALIFICATION,
+           "port-d08: after wake settle, deferred OPEN runs qualification read");
+
+    /* Authenticated Park + zero speed qualification proves awake & parked -> submits ChargePortOpen. */
+    {
+        pk_qualify_sample_t s;
+        memset(&s, 0, sizeof(s));
+        s.request_id = app.pending.id;
+        s.scope = app.pending.scope;
+        s.adapter_verified = true;
+        s.clock_verified = true;
+        s.sample_present = true;
+        s.shift = PK_SHIFT_P;
+        s.speed_present = true;
+        s.speed = 0;
+        expect(pk_app_qualification_result(&app, &s),
+               "port-d08: authenticated Park qualification accepted");
+        expect(app.vcsec_status_valid && !app.vcsec_asleep &&
+                   g_cap_writes == 3 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN,
+               "port-d08: qualification proves awake & submits single ChargePortOpen");
+    }
 }
 
 int main(void)
