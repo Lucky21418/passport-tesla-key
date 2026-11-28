@@ -208,53 +208,26 @@ static void test_main_double_opens_status(void)
     expect(app.page == PK_PAGE_STATUS, "driving status UP key stays on PK_PAGE_STATUS");
 }
 
-static void test_climate_press_again_turns_off(void)
+static void test_climate_and_defrost_settings_disabled(void)
 {
     pk_app_t app;
     pk_ble_adapter_t ad;
 
-    /* STITCH C07: climate row is one-shot ClimateOn (no on/off toggle). */
+    /* Pro-P02 removal: climate and defrost settings rows must not send commands
+     * even if activated directly by enum ID. */
     setup(&app, &ad);
-    app.caps.climate_on = PK_CAP_YES;
+    app.caps.climate_on = PK_CAP_NO;
     app.focus = PK_SETTING_CLIMATE;
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE), "climate: one-shot ClimateOn");
-    expect(g_writes == 1 && g_last_action == PK_ACTION_CLIMATE_ON,
-           "climate: one climate action");
-    expect(app.pending.bool_enabled == PK_CAP_YES, "climate: direction is always ON");
-    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
-           "climate: ACK");
-    expect(!app.has_pending && !app.busy && app.message == PK_MSG_CMD_ACCEPTED,
-           "climate: ACK is terminal, no timer readback");
-}
+    expect(!pk_app_activate_setting(&app, PK_SETTING_CLIMATE) &&
+           g_writes == 0 && !app.has_pending,
+           "climate: setting activation refused with 0 writes");
 
-static void test_climate_unknown_state_still_turns_on(void)
-{
-    pk_app_t app;
-    pk_ble_adapter_t ad;
-
-    /* STITCH C07: one-shot ClimateOn does not depend on prior climate_on state. */
     setup(&app, &ad);
-    app.caps.climate_on = PK_CAP_UNKNOWN;
-    app.focus = PK_SETTING_CLIMATE;
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE) &&
-           g_writes == 1 && g_last_action == PK_ACTION_CLIMATE_ON &&
-           app.pending.bool_enabled == PK_CAP_YES,
-           "climate: unknown state sends one-shot ClimateOn");
-}
-
-static void test_defrost_press_again_turns_off(void)
-{
-    pk_app_t app;
-    pk_ble_adapter_t ad;
-
-    /* STITCH C07: defrost row is one-shot SetPreconditioningMax(true, true). */
-    setup(&app, &ad);
-    app.caps.preconditioning = PK_CAP_YES;
+    app.caps.preconditioning = PK_CAP_NO;
     app.focus = PK_SETTING_DEFOG;
-    expect(pk_app_activate_setting(&app, PK_SETTING_DEFOG), "defrost: one-shot preconditioning max");
-    expect(g_writes == 1 && g_last_action == PK_ACTION_PRECONDITION_MAX_ON,
-           "defrost: one max-preconditioning action");
-    expect(app.pending.bool_enabled == PK_CAP_YES, "defrost: direction is always ON");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_DEFOG) &&
+           g_writes == 0 && !app.has_pending,
+           "defrost: setting activation refused with 0 writes");
 }
 
 static void test_climate_and_defrost_off_encoding(void)
@@ -313,18 +286,6 @@ static void test_ack_updates_toggle_direction(void)
 {
     pk_app_t app;
     pk_ble_adapter_t ad;
-
-    setup(&app, &ad);
-    app.caps.climate_on = PK_CAP_YES;
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE), "climate: toggle off");
-    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
-           "climate: ACK");
-    expect(app.caps.climate_on == PK_CAP_YES,
-           "climate: ACCEPTED does not optimistically flip reported state");
-    app.caps.climate_on = PK_CAP_NO; /* vehicle observation updates reported state */
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE), "climate: toggle back");
-    expect(app.pending.bool_enabled == PK_CAP_YES,
-           "climate: next press follows vehicle-reported state");
 
     setup(&app, &ad);
     app.caps.sentry_known = true;
@@ -431,9 +392,7 @@ int main(void)
     test_dangerous_row_needs_long();
     test_main_long_opens_settings();
     test_main_double_opens_status();
-    test_climate_press_again_turns_off();
-    test_climate_unknown_state_still_turns_on();
-    test_defrost_press_again_turns_off();
+    test_climate_and_defrost_settings_disabled();
     test_climate_and_defrost_off_encoding();
     test_ack_updates_toggle_direction();
     test_basic_settings_and_car_list_convergence();

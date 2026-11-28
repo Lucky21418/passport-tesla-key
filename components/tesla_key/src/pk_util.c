@@ -20,10 +20,6 @@ bool pk_setting_is_local(pk_setting_id_t k)
 pk_action_t pk_setting_action(pk_setting_id_t k)
 {
     switch (k) {
-    case PK_SETTING_CLIMATE:
-        return PK_ACTION_CLIMATE_ON;
-    case PK_SETTING_DEFOG:
-        return PK_ACTION_PRECONDITION_MAX_ON;
     case PK_SETTING_SENTRY:
         return PK_ACTION_SET_SENTRY;
     case PK_SETTING_VENT:

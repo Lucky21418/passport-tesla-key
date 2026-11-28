@@ -354,29 +354,6 @@ static bool toggle_port_setting(pk_app_t *app)
     return pk_app_commit(app, &intent, app->now);
 }
 
-/* STITCH C07: one-shot ClimateOn (no on/off toggle, no climate+defog macro). */
-static bool activate_climate_on_setting(pk_app_t *app)
-{
-    pk_intent_t intent;
-
-    app->draft.bool_enabled = PK_CAP_YES;
-    intent = pk_app_make_intent(app, PK_ACTION_CLIMATE_ON);
-    intent.bool_enabled = PK_CAP_YES;
-    return pk_app_commit(app, &intent, app->now);
-}
-
-/* STITCH C07: one-shot independent SetPreconditioningMax(true, true)
- * (does not also send ClimateOn). */
-static bool activate_defog_setting(pk_app_t *app)
-{
-    pk_intent_t intent;
-
-    app->draft.bool_enabled = PK_CAP_YES;
-    intent = pk_app_make_intent(app, PK_ACTION_PRECONDITION_MAX_ON);
-    intent.bool_enabled = PK_CAP_YES;
-    return pk_app_commit(app, &intent, app->now);
-}
-
 static bool toggle_sentry_setting(pk_app_t *app)
 {
     pk_intent_t intent;
@@ -459,17 +436,15 @@ bool pk_app_activate_setting(pk_app_t *app, pk_setting_id_t key)
         pk_app_set_msg(app, PK_MSG_LOCAL_ONLY);
         return false;
     }
+    if (key == PK_SETTING_CLIMATE || key == PK_SETTING_DEFOG) {
+        pk_app_set_msg(app, PK_MSG_CAPABILITY);
+        return false;
+    }
     if (key == PK_SETTING_SENTRY) {
         return toggle_sentry_setting(app);
     }
     if (key == PK_SETTING_PORT) {
         return toggle_port_setting(app);
-    }
-    if (key == PK_SETTING_CLIMATE) {
-        return activate_climate_on_setting(app);
-    }
-    if (key == PK_SETTING_DEFOG) {
-        return activate_defog_setting(app);
     }
     if (key == PK_SETTING_SEAT || key == PK_SETTING_STEERING) {
         pk_app_begin_editor(app, key);

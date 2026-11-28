@@ -1026,7 +1026,7 @@ int main(void)
         g_app.vcsec_asleep = true;
         g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
         g_app.caps.climate_on = PK_CAP_NO;
-        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_FLASH);
         pk_ms_t original_total = g_app.pending.deadline;
         g_now_ms = original_total - 1000u;
         g_app.now = g_now_ms;
@@ -1078,7 +1078,7 @@ int main(void)
         g_app.vcsec_asleep = true;
         g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
         g_app.caps.climate_on = PK_CAP_NO;
-        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_FLASH);
         {
             int gatt_before_weak = g_gatt_write_calls;
             pk_ms_t weak_total = g_app.intent_deadline;
@@ -1106,7 +1106,7 @@ int main(void)
         g_app.vcsec_asleep = true;
         g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
         g_app.caps.climate_on = PK_CAP_NO;
-        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_FLASH);
         {
             int gatt_before_err = g_gatt_write_calls;
             memset(&wake_ack, 0, sizeof(wake_ack));
@@ -1225,7 +1225,7 @@ int main(void)
         g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
         g_app.caps.climate_on = PK_CAP_NO;
         g_app.caps.climate_on = PK_CAP_NO;
-        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_FLASH);
         memset(&cr, 0, sizeof(cr));
         cr.has_actionStatus = true;
         cr.actionStatus.result = CarServer_OperationStatus_E_OPERATIONSTATUS_OK;
@@ -1305,7 +1305,7 @@ int main(void)
         g_app.vcsec_asleep = true;
         g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
         g_app.caps.climate_on = PK_CAP_NO;
-        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_FLASH);
         int writes_after_wake = g_gatt_write_calls;
         wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
                                    s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,

@@ -2889,7 +2889,7 @@ static void test_wake_then_and_toggle_ack(void)
     app.caps.climate_on = PK_CAP_NO;
 
     g_cap_writes = 0;
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE),
+    expect(pk_app_activate_setting(&app, PK_SETTING_FLASH),
            "wake: infotainment gesture accepted");
     expect(app.has_pending && app.pending.kind == PK_PENDING_WAKE_THEN && app.has_deferred,
            "wake: infotainment command freezes behind one wake");
@@ -2899,7 +2899,7 @@ static void test_wake_then_and_toggle_ack(void)
     app.pending.qphase = 1;
     app.pending.deadline = app.now - 1;
     pk_app_tick(&app, app.now);
-    expect(g_cap_writes == 2 && g_cap_frame.action == PK_ACTION_CLIMATE_ON,
+    expect(g_cap_writes == 2 && g_cap_frame.action == PK_ACTION_FLASH,
            "wake: frozen intent replays after settle");
     expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
            "wake: replayed command completes");
@@ -3548,13 +3548,14 @@ static void test_command_observation_decoupling(void)
     expect(!pk_app_activate_setting(&app, PK_SETTING_PORT) && app.message == PK_MSG_UNQUALIFIED,
            "decouple: port refuses UNKNOWN");
 
-    app.caps.climate_on = PK_CAP_NO;
-    expect(pk_app_activate_setting(&app, PK_SETTING_CLIMATE),
-           "decouple: climate sends one-shot ClimateOn");
+    app.caps.sentry_known = true;
+    app.caps.sentry_armed = false;
+    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY),
+           "decouple: sentry sends when reported disarmed");
     expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
-           "decouple: climate ACCEPTED completes txn");
-    expect(app.caps.climate_on == PK_CAP_NO,
-           "decouple: ACCEPTED does not optimistically flip climate_on");
+           "decouple: sentry ACCEPTED completes txn");
+    expect(!app.caps.sentry_armed,
+           "decouple: ACCEPTED does not optimistically flip sentry_armed");
 
     /* 4. In-flight busy press does not kill observation or send a 2nd command. */
     setup_connected_main_for_keys(&app, &ad, &btn);
@@ -4136,6 +4137,18 @@ static void test_pro_p02_no_driving_settings_entry(void)
     expect(strcmp(pk_copy(PK_MSG_TRUNK_UNAVAILABLE), "箱盖不可用") == 0 &&
                strstr(pk_copy(PK_MSG_TRUNK_UNAVAILABLE), "除雾请用车内控制") == NULL,
            "p02-no-drive: PK_MSG_TRUNK_UNAVAILABLE states closures unavailable without defog");
+
+    /* Direct activation and action mapping for removed climate/defog settings must not send. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    g_cap_writes = 0;
+    expect(pk_setting_action(PK_SETTING_CLIMATE) == PK_ACTION_NONE &&
+               pk_setting_action(PK_SETTING_DEFOG) == PK_ACTION_NONE,
+           "p02-removed: pk_setting_action returns NONE for CLIMATE and DEFOG");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_CLIMATE) &&
+               !pk_app_activate_setting(&app, PK_SETTING_DEFOG) &&
+               g_cap_writes == 0 && !app.has_pending,
+           "p02-removed: direct activation of CLIMATE/DEFOG refused with 0 writes");
 }
 
 int main(void)
