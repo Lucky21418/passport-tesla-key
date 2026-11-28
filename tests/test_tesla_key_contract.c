@@ -1627,11 +1627,11 @@ static void test_direct_toggle_inline_feedback(void)
     app.grant.speed_present = true;
 
     app.caps.port_open = PK_CAP_YES;
-    expect(pk_app_activate_setting(&app, PK_SETTING_PORT), "port toggles directly");
-    expect(app.has_pending && app.pending.action == PK_ACTION_CHARGE_PORT_CLOSE,
-           "port target derived from open state");
-    expect(app.page == PK_PAGE_SETTINGS && !app.edit_open,
-           "port bypasses editor/confirm");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_PORT) &&
+           app.page == PK_PAGE_SETTINGS && app.edit_open &&
+           app.edit_key == PK_SETTING_PORT &&
+           app.draft.bool_enabled == PK_CAP_UNKNOWN && !app.has_pending,
+           "port opens explicit OPEN/CLOSE selector instead of blind toggle");
 
     app.has_pending = false;
     app.busy = false;
@@ -3545,8 +3545,10 @@ static void test_command_observation_decoupling(void)
     app.caps.port_open = PK_CAP_UNKNOWN;
     expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) && app.message == PK_MSG_UNQUALIFIED,
            "decouple: sentry refuses UNKNOWN");
-    expect(!pk_app_activate_setting(&app, PK_SETTING_PORT) && app.message == PK_MSG_UNQUALIFIED,
-           "decouple: port refuses UNKNOWN");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_PORT) &&
+               app.edit_open && app.edit_key == PK_SETTING_PORT &&
+               app.draft.bool_enabled == PK_CAP_UNKNOWN && !app.has_pending,
+           "decouple: port opens unselected editor without sending");
 
     app.caps.sentry_known = true;
     app.caps.sentry_armed = false;
@@ -4000,14 +4002,14 @@ static void test_pro_p00_flash_horn_user_entry_nav(void)
         if (list[i] == PK_SETTING_FLASH) has_flash = true;
         if (list[i] == PK_SETTING_HORN) has_horn = true;
         if (list[i] == PK_SETTING_CLIMATE || list[i] == PK_SETTING_DEFOG ||
-            list[i] == PK_SETTING_SENTRY || list[i] == PK_SETTING_PORT ||
+            list[i] == PK_SETTING_SENTRY ||
             list[i] == PK_SETTING_VENT || list[i] == PK_SETTING_SEAT ||
             list[i] == PK_SETTING_STEERING) {
             has_unscoped = true;
         }
     }
-    expect(count == 7 && has_flash && has_horn && !has_unscoped,
-           "c07-entry: settings list includes FLASH and HORN without unrelated Pro rows");
+    expect(count == 8 && has_flash && has_horn && !has_unscoped,
+           "c07-entry: settings list includes FLASH, HORN, and PORT without unrelated Pro rows");
 
     /* Real user path: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x2 -> FLASH -> short DOT */
     setup_connected_main_for_keys(&app, &ad, &btn);
@@ -4151,6 +4153,165 @@ static void test_pro_p02_no_driving_settings_entry(void)
            "p02-removed: direct activation of CLIMATE/DEFOG refused with 0 writes");
 }
 
+static void test_pro_charge_port_c06_and_item17(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    int i;
+
+    /* 1. Real navigation: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x4 -> PORT -> short DOT opens
+     * in-page editor with unselected target (PK_CAP_UNKNOWN), 0 writes, no wake. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = false;
+    app.caps.car_wash = PK_CAP_NO;
+    app.caps.cable_connected = PK_CAP_NO;
+    app.caps.port_open = PK_CAP_NO;
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = app.now;
+    app.grant.until = app.now + 30000u;
+
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
+    (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS,
+           "port-c06: 500ms hold on MAIN opens SETTINGS");
+
+    for (i = 0; i < 4; i++) {
+        pk_ms_t t = 1800u + (pk_ms_t)(i * 150u);
+        (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    }
+    expect(app.focus == PK_SETTING_PORT, "port-c06: DOWN x4 reaches PK_SETTING_PORT");
+
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2580u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2580u + PK_DOUBLE_MS + 10u);
+    expect(app.edit_open && app.edit_key == PK_SETTING_PORT &&
+               app.draft.bool_enabled == PK_CAP_UNKNOWN && g_cap_writes == 0 && !app.has_pending,
+           "port-c06: short DOT opens unselected OPEN/CLOSE editor with 0 writes and no wake");
+
+    /* Unselected 1.2s hold must not send. */
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 3000u + 1200u);
+    (void)pk_app_button_edge(&app, 4250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 0 && !app.has_pending,
+           "port-c06: unselected 1.2s hold refuses with 0 writes");
+
+    /* Select OPEN via DOWN -> short DOT refused -> 1.2s hold sends single CHARGE_PORT_OPEN. */
+    (void)pk_app_button_edge(&app, 4400u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4450u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.draft.bool_enabled == PK_CAP_YES, "port-c06: arrow selects explicit OPEN");
+
+    (void)pk_app_button_edge(&app, 4600u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4680u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 4680u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 0 && app.message == PK_MSG_HOLD_DANGER,
+           "port-c06: short DOT in editor refused with HOLD_DANGER and 0 writes");
+
+    pk_app_tick(&app, 5100u);
+    (void)pk_app_button_edge(&app, 5100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    app.grant.received = 6000u;
+    app.grant.until = 35000u;
+    pk_app_tick(&app, 5100u + 1200u);
+    (void)pk_app_button_edge(&app, 6350u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN &&
+               app.edit_open && app.edit_key == PK_SETTING_PORT,
+           "port-c06: 1.2s hold after explicit OPEN sends single ChargePortOpen and keeps confirm state");
+    (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+
+    /* Select CLOSE via DOWN -> 1.2s hold sends single CHARGE_PORT_CLOSE when port_open == YES. */
+    app.caps.port_open = PK_CAP_YES;
+    pk_app_tick(&app, 7000u);
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 7000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 7050u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.draft.bool_enabled == PK_CAP_NO, "port-c06: arrow selects explicit CLOSE");
+
+    (void)pk_app_button_edge(&app, 7200u, PK_KEY_DOT, PK_EDGE_PRESS);
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = 8000u;
+    app.grant.until = 35000u;
+    pk_app_tick(&app, 7200u + 1200u);
+    (void)pk_app_button_edge(&app, 8450u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_CLOSE,
+           "port-c06: 1.2s hold after explicit CLOSE sends single ChargePortClose");
+
+    /* Timeout (no response) -> PK_MSG_PORT_UNCONFIRMED and no auto-retry. */
+    pk_app_tick(&app, app.pending.deadline + 10u);
+    expect(!app.has_pending && g_cap_writes == 1 &&
+               app.message == PK_MSG_PORT_UNCONFIRMED &&
+               strcmp(pk_copy(app.message), "开启/关闭结果未确认，请先查看充电口") == 0,
+           "port-c06: timeout surfaces PK_MSG_PORT_UNCONFIRMED with 0 auto-retries");
+
+    /* 2. D07/D09: known motion and motion unknown block charge port. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = false;
+    app.caps.car_wash = PK_CAP_NO;
+    app.caps.cable_connected = PK_CAP_NO;
+    app.caps.port_open = PK_CAP_NO;
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 30000u;
+    app.has_grant = false;
+    g_cap_writes = 0;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
+               app.message == PK_MSG_MOVING && g_cap_writes == 0,
+           "port-d09: known motion blocks ChargePortOpen");
+
+    app.moving = false;
+    app.motion = PK_MOTION_UNKNOWN;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
+               app.message == PK_MSG_UNQUALIFIED && g_cap_writes == 0,
+           "port-d09: motion unknown blocks ChargePortOpen until qualified Park");
+
+    /* 3. C06: cable plugged or cable unknown blocks CLOSE; car wash or unknown blocks OPEN. */
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = app.now;
+    app.grant.until = app.now + 30000u;
+    app.caps.port_open = PK_CAP_YES;
+    app.caps.cable_connected = PK_CAP_YES;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "port-c06: plugged cable blocks ChargePortClose");
+    app.caps.cable_connected = PK_CAP_UNKNOWN;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "port-c06: unknown cable blocks ChargePortClose");
+
+    app.caps.port_open = PK_CAP_NO;
+    app.caps.car_wash = PK_CAP_UNKNOWN;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
+               app.message == PK_MSG_CAR_WASH,
+           "port-c06: unconfirmed car wash blocks ChargePortOpen");
+
+    /* 4. Item 17: non-AWAKE latched state must never be trusted to allow CLOSE or risky OPEN. */
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = true;
+    app.caps.port_open = PK_CAP_NO;
+    app.caps.cable_connected = PK_CAP_NO;
+    app.caps.car_wash = PK_CAP_NO;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "port-item17: non-AWAKE latched closed/unplugged cannot allow ChargePortClose");
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_OPEN, NULL) != NULL &&
+               app.message == PK_MSG_CAR_WASH,
+           "port-item17: non-AWAKE latched state cannot allow risky ChargePortOpen");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4211,6 +4372,7 @@ int main(void)
     test_pro_p00_flash_horn_user_entry_nav();
     test_pro_p00_offline_body_spec_and_keys();
     test_pro_p02_no_driving_settings_entry();
+    test_pro_charge_port_c06_and_item17();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

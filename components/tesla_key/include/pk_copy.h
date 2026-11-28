@@ -109,6 +109,8 @@ typedef enum {
     PK_MSG_REBOOT,                     /* 重启后资格与授权失效 */
     PK_MSG_TRUNK_UNAVAILABLE,          /* driving home: closures unavailable */
     PK_MSG_BLE_SLOTS_FULL,             /* 车已在线，蓝牙3连接额已满（请先关手机蓝牙） */
+    PK_MSG_PORT_ALREADY_TARGET,        /* 充电口已在目标位置，无需执行 */
+    PK_MSG_PORT_UNCONFIRMED,           /* 开启/关闭结果未确认，请先查看充电口 */
     PK_MSG_COUNT
 } pk_msg_id_t;
 

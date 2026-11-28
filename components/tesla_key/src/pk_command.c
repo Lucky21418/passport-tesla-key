@@ -104,16 +104,40 @@ const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *p
         pk_app_set_msg(app, why);
         return pk_copy(why);
     }
-    if (action == PK_ACTION_CHARGE_PORT_CLOSE && app->caps.cable_connected == PK_CAP_YES) {
-        why = PK_MSG_CABLE;
-        pk_app_set_msg(app, why);
-        return pk_copy(why);
+    if (action == PK_ACTION_CHARGE_PORT_CLOSE) {
+        bool awake = !(app->vcsec_status_valid && app->vcsec_asleep);
+        /* C06 + Item 17: never close if plugged in, plug state unknown, or
+         * vehicle is not AWAKE (BodyControllerState latches closed while asleep). */
+        if (!awake || app->caps.cable_connected != PK_CAP_NO) {
+            why = PK_MSG_CABLE;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
+        if (app->caps.car_wash == PK_CAP_YES) {
+            why = PK_MSG_CAR_WASH;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
+        if (app->caps.port_open == PK_CAP_NO) {
+            why = PK_MSG_PORT_ALREADY_TARGET;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
     }
-    if ((action == PK_ACTION_CHARGE_PORT_OPEN || action == PK_ACTION_CHARGE_PORT_CLOSE) &&
-        app->caps.car_wash == PK_CAP_YES) {
-        why = PK_MSG_CAR_WASH;
-        pk_app_set_msg(app, why);
-        return pk_copy(why);
+    if (action == PK_ACTION_CHARGE_PORT_OPEN) {
+        bool awake = !(app->vcsec_status_valid && app->vcsec_asleep);
+        /* C06 + Item 17: never risk opening if car wash mode is active or
+         * unconfirmed, or if vehicle is not AWAKE. */
+        if (!awake || app->caps.car_wash != PK_CAP_NO) {
+            why = PK_MSG_CAR_WASH;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
+        if (app->caps.port_open == PK_CAP_YES) {
+            why = PK_MSG_PORT_ALREADY_TARGET;
+            pk_app_set_msg(app, why);
+            return pk_copy(why);
+        }
     }
     if ((action == PK_ACTION_SET_SEAT_HEAT || action == PK_ACTION_SET_STEERING_HEAT) &&
         app->caps.climate_on == PK_CAP_NO && app->caps.keeper_on == PK_CAP_NO) {
@@ -332,8 +356,11 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     pk_ble_release_in_flight(app);
     app->serial++;
     pk_arbiter_invalidate(&app->keys);
-    app->edit_open = false;
-    app->editing = false;
+    if (intent->action != PK_ACTION_CHARGE_PORT_OPEN &&
+        intent->action != PK_ACTION_CHARGE_PORT_CLOSE) {
+        app->edit_open = false;
+        app->editing = false;
+    }
     pk_app_set_busy(app, true);
 
     memset(&app->pending, 0, sizeof(app->pending));

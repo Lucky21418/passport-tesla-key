@@ -170,15 +170,16 @@ static void test_main_long_opens_settings(void)
     expect(app.page == PK_PAGE_SETTINGS && !app.settings_quick_mode &&
            app.focus == PK_SETTING_BRIGHTNESS,
            "main long press opens BASIC 5-item settings");
-    expect(cnt == 7 && basic != NULL &&
+    expect(cnt == 8 && basic != NULL &&
            basic[0] == PK_SETTING_BRIGHTNESS &&
            basic[1] == PK_SETTING_POWER &&
            basic[2] == PK_SETTING_FLASH &&
            basic[3] == PK_SETTING_HORN &&
-           basic[4] == PK_SETTING_LOGS &&
-           basic[5] == PK_SETTING_HOTSPOT &&
-           basic[6] == PK_SETTING_RESET,
-           "Pro-P00 settings table exposes 7 settings including FLASH and HORN");
+           basic[4] == PK_SETTING_PORT &&
+           basic[5] == PK_SETTING_LOGS &&
+           basic[6] == PK_SETTING_HOTSPOT &&
+           basic[7] == PK_SETTING_RESET,
+           "Pro settings table exposes 8 settings including FLASH, HORN, and PORT");
 }
 
 static void test_main_double_opens_status(void)
@@ -314,7 +315,7 @@ static void test_basic_settings_and_car_list_convergence(void)
     app.page = PK_PAGE_SETTINGS;
     app.focus = PK_SETTING_BRIGHTNESS;
 
-    /* Arrow navigation on 08 settings cycles strictly through the 7 Pro-P00 items */
+    /* Arrow navigation on 08 settings cycles strictly through the 8 Pro items */
     pk_app_settings_arrow(&app, 1);
     expect(app.focus == PK_SETTING_POWER, "settings arrow 1 -> POWER");
     pk_app_settings_arrow(&app, 1);
@@ -322,13 +323,15 @@ static void test_basic_settings_and_car_list_convergence(void)
     pk_app_settings_arrow(&app, 1);
     expect(app.focus == PK_SETTING_HORN, "settings arrow 3 -> HORN");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_LOGS, "settings arrow 4 -> LOGS");
+    expect(app.focus == PK_SETTING_PORT, "settings arrow 4 -> PORT");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_HOTSPOT, "settings arrow 5 -> HOTSPOT");
+    expect(app.focus == PK_SETTING_LOGS, "settings arrow 5 -> LOGS");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_RESET, "settings arrow 6 -> RESET");
+    expect(app.focus == PK_SETTING_HOTSPOT, "settings arrow 6 -> HOTSPOT");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_BRIGHTNESS, "settings arrow 7 wraps -> BRIGHTNESS");
+    expect(app.focus == PK_SETTING_RESET, "settings arrow 7 -> RESET");
+    pk_app_settings_arrow(&app, 1);
+    expect(app.focus == PK_SETTING_BRIGHTNESS, "settings arrow 8 wraps -> BRIGHTNESS");
     pk_app_settings_arrow(&app, -1);
     expect(app.focus == PK_SETTING_RESET, "settings arrow -1 wraps -> RESET");
 

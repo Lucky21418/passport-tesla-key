@@ -117,6 +117,7 @@ bool pk_action_is_park_gated(pk_action_t a);
 bool pk_setting_is_local(pk_setting_id_t k);
 pk_action_t pk_setting_action(pk_setting_id_t k);
 const pk_setting_id_t *pk_app_quick_settings(int *out_count);
+bool pk_app_commit_port_editor(pk_app_t *app);
 
 #ifdef __cplusplus
 }

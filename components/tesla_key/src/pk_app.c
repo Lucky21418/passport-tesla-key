@@ -114,6 +114,10 @@ static void expire_pending(pk_app_t *app)
              * last confirmed lock and report the result unconfirmed. */
             pk_app_set_msg(app, (kind == PK_PENDING_UNLOCK_VERIFY) ? PK_MSG_CMD_UNCONFIRMED
                                                                     : PK_MSG_CMD_TIMEOUT);
+        } else if (kind == PK_PENDING_COMMAND &&
+                   (app->pending.action == PK_ACTION_CHARGE_PORT_OPEN ||
+                    app->pending.action == PK_ACTION_CHARGE_PORT_CLOSE)) {
+            pk_app_set_msg(app, PK_MSG_PORT_UNCONFIRMED);
         } else {
             pk_app_set_msg(app, PK_MSG_CMD_TIMEOUT);
         }

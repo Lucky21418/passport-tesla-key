@@ -29,6 +29,10 @@ static pk_ms_t dot_hold_threshold_ms(const pk_app_t *app)
         app->focus == PK_SETTING_HORN) {
         return PK_HORN_CONFIRM_HOLD_MS;
     }
+    if (app && app->page == PK_PAGE_SETTINGS && app->edit_open &&
+        app->edit_key == PK_SETTING_PORT) {
+        return PK_HORN_CONFIRM_HOLD_MS;
+    }
     return PK_MAIN_HOLD_MS;
 }
 
@@ -81,7 +85,15 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
         break;
     case PK_PAGE_SETTINGS:
         if (app->edit_open) {
-            (void)pk_app_editor_select(app);
+            if (app->edit_key == PK_SETTING_PORT) {
+                pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+            } else {
+                (void)pk_app_editor_select(app);
+            }
+        } else if (app->focus == PK_SETTING_PORT) {
+            /* STITCH C06: open in-page OPEN/CLOSE selector (initially unset, 0 writes, no wake). */
+            app->horn_confirm_armed = false;
+            pk_app_begin_editor(app, PK_SETTING_PORT);
         } else if (setting_is_dangerous(app->focus)) {
             /* A short tap must not open a closure, charge port, or honk.
              * For horn (STITCH C07), short tap arms confirmation for a new 1.2s hold. */
@@ -123,6 +135,11 @@ static void long_action(pk_app_t *app)
             app->horn_confirm_armed = false;
             app->focus = PK_SETTING_BRIGHTNESS;
         }
+        return;
+    }
+    if (app->page == PK_PAGE_SETTINGS && app->edit_open &&
+        app->edit_key == PK_SETTING_PORT) {
+        (void)pk_app_commit_port_editor(app);
         return;
     }
     if (app->page == PK_PAGE_SETTINGS && !app->edit_open &&

@@ -15,11 +15,12 @@
  * Audio toggle stays hidden.
  */
 
-static const pk_setting_id_t k_basic_settings[7] = {
+static const pk_setting_id_t k_basic_settings[8] = {
     PK_SETTING_BRIGHTNESS,
     PK_SETTING_POWER,
     PK_SETTING_FLASH,
     PK_SETTING_HORN,
+    PK_SETTING_PORT,
     PK_SETTING_LOGS,
     PK_SETTING_HOTSPOT,
     PK_SETTING_RESET
@@ -164,6 +165,10 @@ static bool cycle_editor_field(pk_app_t *app, int delta)
     case PK_SETTING_STEERING:
         app->draft.bool_enabled = (pk_cap_t)cycle_pair_val(
             (int)app->draft.bool_enabled, PK_CAP_NO, PK_CAP_YES, delta);
+        return true;
+    case PK_SETTING_PORT:
+        app->draft.bool_enabled = (pk_cap_t)cycle_pair_val(
+            (int)app->draft.bool_enabled, PK_CAP_YES, PK_CAP_NO, delta);
         return true;
     case PK_SETTING_SEAT:
         return cycle_seat_field(app, app->editor_index, delta);
@@ -331,25 +336,24 @@ static bool validate_remote_setting(pk_app_t *app, pk_setting_id_t key)
     }
 }
 
-static bool toggle_port_setting(pk_app_t *app)
+/* STITCH C06 + C07: explicit OPEN or CLOSE only, after a new 1.2s long hold.
+ * Unknown/unselected target is refused with 0 writes and no wake. */
+bool pk_app_commit_port_editor(pk_app_t *app)
 {
     pk_action_t action;
     pk_intent_t intent;
 
-    if (app->caps.port_open == PK_CAP_YES) {
-        action = PK_ACTION_CHARGE_PORT_CLOSE;
-    } else if (app->caps.port_open == PK_CAP_NO) {
-        action = PK_ACTION_CHARGE_PORT_OPEN;
-    } else {
-        /* No invented default: port position must come from a real read.
-         * The settings entry already runs a silent capability probe; if the
-         * car still has not reported it, give the generic failure, not a
-         * misleading "asleep" instruction. */
-        pk_app_set_msg(app, PK_MSG_UNQUALIFIED);
+    if (!app || !app->edit_open || app->edit_key != PK_SETTING_PORT) {
         return false;
     }
-    /* Let pk_app_commit be the single gate: it can start the one-shot
-     * qualification read and replay the frozen intent after P is proven. */
+    if (app->draft.bool_enabled == PK_CAP_YES) {
+        action = PK_ACTION_CHARGE_PORT_OPEN;
+    } else if (app->draft.bool_enabled == PK_CAP_NO) {
+        action = PK_ACTION_CHARGE_PORT_CLOSE;
+    } else {
+        pk_app_set_msg(app, PK_MSG_EDITOR_RANGE);
+        return false;
+    }
     intent = pk_app_make_intent(app, action);
     return pk_app_commit(app, &intent, app->now);
 }
@@ -444,7 +448,10 @@ bool pk_app_activate_setting(pk_app_t *app, pk_setting_id_t key)
         return toggle_sentry_setting(app);
     }
     if (key == PK_SETTING_PORT) {
-        return toggle_port_setting(app);
+        /* STITCH C06: never toggle blindly; open explicit OPEN/CLOSE selector
+         * (0 writes, no wake). */
+        pk_app_begin_editor(app, PK_SETTING_PORT);
+        return false;
     }
     if (key == PK_SETTING_SEAT || key == PK_SETTING_STEERING) {
         pk_app_begin_editor(app, key);

@@ -113,6 +113,8 @@ static const char *const k_copy[PK_MSG_COUNT] = {
     [PK_MSG_TRUNK_UNAVAILABLE] = "箱盖不可用",
     [PK_MSG_BLE_SLOTS_FULL] = "车已在线，蓝牙3连接额已满（请先关手机蓝牙）",
     [PK_MSG_RESPONSE_TOO_LARGE] = "车辆响应过大，未补发",
+    [PK_MSG_PORT_ALREADY_TARGET] = "充电口已在目标位，无需执行",
+    [PK_MSG_PORT_UNCONFIRMED] = "开启/关闭结果未确认，请先查看充电口",
 };
 
 const char *pk_copy(pk_msg_id_t id)
@@ -138,6 +140,7 @@ bool pk_msg_is_failure(pk_msg_id_t id)
     case PK_MSG_CMD_REJECTED:
     case PK_MSG_CMD_TIMEOUT:
     case PK_MSG_CMD_UNCONFIRMED:
+    case PK_MSG_PORT_UNCONFIRMED:
     case PK_MSG_LOCK_UNCONFIRMED:
     case PK_MSG_LOCK_NO_LINK:
     case PK_MSG_LOCK_UNLOCKED:
