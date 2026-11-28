@@ -10,23 +10,16 @@
  *
  * Current (A) and limit (%) are independent submits. Seat heat requires an
  * explicit seat and level; no all-seat macro. Steering heat uses the old
- * bool command only when that interface is verified. Defog is an independent
- * SetPreconditioningMax(true, true) and does not also send ClimateOn.
- *
- * Pre-entry only: climate and defog rows are for pre-entry preheating/cooling;
- * the settings page entry is not opened during known motion (use in-car
- * controls while driving). Vehicle management pages also stay blocked.
+ * bool command only when that interface is verified.
  *
  * Audio toggle stays hidden.
  */
 
-static const pk_setting_id_t k_basic_settings[9] = {
+static const pk_setting_id_t k_basic_settings[7] = {
     PK_SETTING_BRIGHTNESS,
     PK_SETTING_POWER,
     PK_SETTING_FLASH,
     PK_SETTING_HORN,
-    PK_SETTING_CLIMATE,
-    PK_SETTING_DEFOG,
     PK_SETTING_LOGS,
     PK_SETTING_HOTSPOT,
     PK_SETTING_RESET

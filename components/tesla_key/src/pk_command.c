@@ -10,9 +10,6 @@
  * not emit the old gesture; a result must not turn an old LOCK press into
  * UNLOCK. No queue, no default toggle, no 0-car vehicle commands, no
  * commands from the read-only status page.
- *
- * CLIMATE_ON on a driving home long-● is the locked mapping and is not
- * quietly folded into the park-qualification gate (needs a new user decision).
  */
 
 pk_ms_t pk_app_phase_deadline(const pk_app_t *app, pk_ms_t now, pk_ms_t budget)
