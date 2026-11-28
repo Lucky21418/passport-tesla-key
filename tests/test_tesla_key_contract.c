@@ -4367,6 +4367,67 @@ static void test_pro_charge_port_c06_and_item17(void)
                    g_cap_writes == 3 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN,
                "port-d08: qualification proves awake & submits single ChargePortOpen");
     }
+
+    /* 6. D08: known asleep AND already fresh qualified Park (need_qual == false) for both
+     * 1.2s-confirmed OPEN and CLOSE must still issue 1 approved wake -> qualify -> submit,
+     * without hand-writing pending.qphase. */
+    {
+        int dir;
+        for (dir = 0; dir < 2; dir++) {
+            pk_qualify_sample_t s;
+            pk_action_t want_act = (dir == 0) ? PK_ACTION_CHARGE_PORT_OPEN
+                                              : PK_ACTION_CHARGE_PORT_CLOSE;
+            setup_connected_main_for_keys(&app, &ad, &btn);
+            app.page = PK_PAGE_SETTINGS;
+            app.focus = PK_SETTING_PORT;
+            app.vcsec_status_valid = true;
+            app.vcsec_asleep = true;
+            app.caps.cable_connected = PK_CAP_NO;
+            app.caps.port_open = (dir == 0) ? PK_CAP_NO : PK_CAP_YES;
+            pk_app_begin_editor(&app, PK_SETTING_PORT);
+            app.draft.bool_enabled = (dir == 0) ? PK_CAP_YES : PK_CAP_NO;
+            g_cap_writes = 0;
+
+            (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
+            /* Fresh Park grant active at commit time (need_qual == false). */
+            app.has_grant = true;
+            app.grant.proof = true;
+            app.grant.parked = true;
+            app.grant.scope = pk_app_scope(&app);
+            app.grant.received = 3000u;
+            app.grant.until = 35000u;
+            pk_app_tick(&app, 2000u + 1200u);
+            (void)pk_app_button_edge(&app, 3250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+            expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_VCSEC_WAKE_ONCE &&
+                       app.has_pending && app.pending.kind == PK_PENDING_WAKE_THEN &&
+                       app.has_deferred,
+                   "port-d08-parked: asleep+fresh-park 1.2s hold starts 1 approved VCSEC wake");
+
+            /* Simulate port_ble.c authenticated VCSEC wake ACK entering settle phase. */
+            app.pending.qphase = 1;
+            app.pending.deadline = app.now;
+            pk_app_tick(&app, app.now + 1u);
+            expect(g_cap_writes == 2 && app.has_pending &&
+                       app.pending.kind == PK_PENDING_QUALIFICATION &&
+                       g_cap_frame.action == PK_ACTION_GET_QUALIFICATION,
+                   "port-d08-parked: settle advances to qualification read");
+
+            memset(&s, 0, sizeof(s));
+            s.request_id = app.pending.id;
+            s.scope = app.pending.scope;
+            s.adapter_verified = true;
+            s.clock_verified = true;
+            s.sample_present = true;
+            s.shift = PK_SHIFT_P;
+            s.speed_present = true;
+            s.speed = 0;
+            expect(pk_app_qualification_result(&app, &s),
+                   "port-d08-parked: authenticated Park qualification accepted");
+            expect(app.vcsec_status_valid && !app.vcsec_asleep &&
+                       g_cap_frame.action == want_act,
+                   "port-d08-parked: submits single ChargePortOpen/Close after wake+qualify");
+        }
+    }
 }
 
 int main(void)

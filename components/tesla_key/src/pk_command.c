@@ -309,10 +309,11 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
             app->has_deferred = false;
         } else {
             const char *blocked = pk_app_guard(app, active.action, &active);
-            /* Missing park is acceptance into one check-before-act read.
-             * Every other guard failure is a rejection: keep the previous
-             * intent, frozen parameters, wake owner, spent bit, and deadline. */
-            if (blocked && !(app->message == PK_MSG_UNQUALIFIED && need_qual)) {
+            /* Missing park or known-asleep Infotainment action is acceptance into
+             * one bounded wake/check-before-act flow. Every other guard failure is
+             * a rejection: keep the previous intent, frozen parameters, wake owner,
+             * spent bit, and deadline. */
+            if (blocked && !(app->message == PK_MSG_UNQUALIFIED && (need_qual || asleep_info))) {
                 pk_arbiter_invalidate(&app->keys);
                 return false;
             }
@@ -348,10 +349,11 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
      * drive-state read decides it. The user never has to perform a separate
      * "qualification" step, and a stale grant cannot silently block a command
      * that the car would allow. Also applies after a wake-then settle when
-     * the deferred park-gated intent still needs fresh Park proof. */
+     * the deferred park-gated intent still needs fresh Park or AWAKE proof. */
     if (app->connected && app->paired &&
         !pk_app_known_motion(app) &&
-        pk_action_is_park_gated(intent->action) && !pk_app_park_fresh(app) &&
+        pk_action_is_park_gated(intent->action) &&
+        (!pk_app_park_fresh(app) || (app->wake_spent && app->vcsec_asleep)) &&
         (!app->has_deferred || app->wake_spent)) {
         pk_intent_t frozen = *intent;
         if (pk_app_request_qualification(app, false, false)) {
