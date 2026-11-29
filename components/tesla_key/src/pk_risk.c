@@ -101,7 +101,8 @@ unsigned pk_action_hold_ms(pk_action_t action)
 bool pk_action_moving_blocked(pk_action_t action)
 {
     /* D09: known motion blocks unlock, sentry, flash/horn, and closures.
-     * Climate, defrost, seat heat, and steering heat stay available.
+     * Climate/defrost/seat/steering heat enums remain in the matrix/test
+     * fixtures, but their product settings entries are closed.
      * LOCK is explicit-only and is not in this set. Park-gated closures are
      * blocked here as well as by the qualification gate. */
     switch (action) {

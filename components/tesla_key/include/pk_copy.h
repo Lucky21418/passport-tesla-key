@@ -28,7 +28,7 @@ typedef enum {
     PK_MSG_LOCK_SNAP_BLOCK,            /* 锁快照未确认，不能反向开锁 */
     PK_MSG_CABLE,                      /* 插枪状态未确认或电缆已连接 */
     PK_MSG_CAR_WASH,                   /* 洗车模式或状态未确认 */
-    PK_MSG_NEED_CLIMATE,               /* 请先单独开启空调，再新操作 */
+    PK_MSG_NEED_CLIMATE,               /* legacy name: guard for seat/steering heat when climate_on & keeper_on are both PK_CAP_NO; not a climate send entry */
     PK_MSG_OLD_GESTURE,                /* 旧手势已清除，请松开后重新操作 */
     PK_MSG_SENT_WAIT,                  /* command written; awaiting vehicle */
     PK_MSG_HOLD_DANGER,                /* dangerous row: long press to execute */

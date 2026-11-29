@@ -152,6 +152,8 @@ const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *p
             return pk_copy(why);
         }
     }
+    /* Legacy enum name: guards seat/steering heat when both climate_on and
+     * keeper_on are PK_CAP_NO; does not enable climate/defrost send paths. */
     if ((action == PK_ACTION_SET_SEAT_HEAT || action == PK_ACTION_SET_STEERING_HEAT) &&
         app->caps.climate_on == PK_CAP_NO && app->caps.keeper_on == PK_CAP_NO) {
         why = PK_MSG_NEED_CLIMATE;

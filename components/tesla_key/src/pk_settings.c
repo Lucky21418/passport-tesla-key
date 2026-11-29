@@ -3,14 +3,14 @@
 #include <string.h>
 
 /*
- * M8: 18-row same-page settings. Editing is an in-page component, not a
- * new navigation level. A short-● executes a normal row; a double-● returns.
- * Dangerous rows (vent, charge port, reset) require a 500 ms long press, so a
- * stray tap cannot move a closure. Editor cancel is a double-●, not a hold.
+ * 9-row same-page settings: brightness, power, flash, horn, sentry, charge
+ * port, logs, hotspot, and factory reset. Editing is an in-page component,
+ * not a new navigation level.
  *
- * Current (A) and limit (%) are independent submits. Seat heat requires an
- * explicit seat and level; no all-seat macro. Steering heat uses the old
- * bool command only when that interface is verified.
+ * Accepted gestures: short-● executes a normal row (or arms horn / opens
+ * in-page editor for sentry and charge port); horn confirmation and charge
+ * port open/close require a 1200 ms long press; double-● returns or cancels
+ * an editor.
  *
  * Audio toggle stays hidden.
  */

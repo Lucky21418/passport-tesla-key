@@ -201,7 +201,7 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
     }
 
     if (app->moving) {
-        /* Driving: main title, with trunk & defog note in subtitle. */
+        /* Driving: main title, with closures-unavailable subtitle (PK_MSG_TRUNK_UNAVAILABLE). */
         build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
                           "行驶中",
                           pk_copy(PK_MSG_TRUNK_UNAVAILABLE));
