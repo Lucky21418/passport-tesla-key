@@ -10,11 +10,19 @@
  * First connect, vehicle sleep, or expired grant: explicit LOCK remains
  * available if the basic pairing is valid; dangerous actions stay off.
  *
- * Qualification checks are entered from the command gate (check-before-act in
- * pk_command.c) and the sentry / charge-port failed-save recheck path, not
- * from Settings row 1 (which is brightness in the current UI). One bounded
- * DriveState + ClosuresState read runs with no automatic wake. When the read
- * does not prove Park, finish_qualify_outcome() fails closed and reports
+ * In active production flows, qualification checks are entered from the
+ * command gate (check-before-act in pk_command.c calling
+ * pk_app_request_qualification(app, false, false) when a park-gated action,
+ * including charge-port open/close, lacks fresh Park proof), not from
+ * Settings row 1 (which is brightness in the current UI), not from sentry
+ * saves (PK_ACTION_SET_SENTRY is not park-gated), and not from a failed-save
+ * recheck path (has_recheck is never set in the codebase).
+ * PK_ACTION_GET_QUALIFICATION runs one bounded DriveState-only read
+ * (PK_CARSERVER_DATA_DRIVE, status section 2; ClosuresState is not
+ * requested) with no automatic wake inside
+ * pk_app_request_qualification(app, false, false) (when the vehicle is known
+ * asleep, pk_command.c wakes first before reading). When the read does not
+ * prove Park, finish_qualify_outcome() fails closed and reports
  * PK_MSG_MOVING or PK_MSG_UNQUALIFIED without exposing qualification details
  * or presenting a wake-offer dialog in the current UI (the wake-offer
  * functions/page remain unwired).
