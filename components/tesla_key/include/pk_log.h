@@ -34,7 +34,6 @@ void pk_log_clear(pk_log_t *log);
 void pk_log_append(pk_log_t *log, pk_log_event_t event, bool slot_current,
                    pk_ms_t elapsed_ms, pk_log_err_t error);
 
-unsigned pk_log_count(const pk_log_t *log);
 /* index 0 is the oldest retained record. */
 bool pk_log_get(const pk_log_t *log, unsigned index, pk_log_record_t *out);
 

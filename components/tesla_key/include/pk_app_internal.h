@@ -58,9 +58,6 @@ bool pk_app_start_lock_verification(pk_app_t *app, pk_cmd_result_t command_resul
 bool pk_app_require_mgmt(pk_app_t *app, pk_mgmt_op_t op, bool current);
 
 void pk_app_open_status(pk_app_t *app, pk_origin_t origin);
-/* One-shot silent read of the charge and closures sections: refreshes
- * capability state (port/sentry) without leaving the current page. */
-bool pk_app_probe_caps(pk_app_t *app);
 /* Freeze the current intent and wake the car once (VCSEC), then settle and
  * replay the intent. Only user-gesture, Infotainment-domain commands use it. */
 bool pk_app_start_wake_then(pk_app_t *app);
@@ -106,7 +103,6 @@ pk_err_t pk_ble_send_once_to(pk_app_t *app, const pk_scope_t *scope,
                              pk_domain_t domain, pk_action_t action, pk_ms_t deadline);
 void pk_ble_invalidate_in_flight(pk_app_t *app);
 void pk_ble_release_in_flight(pk_app_t *app);
-bool pk_ble_match(const pk_app_t *app, pk_id_t txn, const pk_scope_t *scope);
 
 #define PK_LIST_ADD      (-10)
 #define PK_LIST_STATUS   (-11)
@@ -114,7 +110,6 @@ bool pk_ble_match(const pk_app_t *app, pk_id_t txn, const pk_scope_t *scope);
 #define PK_LIST_QUICK    (-13)
 
 bool pk_action_is_park_gated(pk_action_t a);
-bool pk_setting_is_local(pk_setting_id_t k);
 pk_action_t pk_setting_action(pk_setting_id_t k);
 const pk_setting_id_t *pk_app_quick_settings(int *out_count);
 bool pk_app_commit_port_editor(pk_app_t *app);

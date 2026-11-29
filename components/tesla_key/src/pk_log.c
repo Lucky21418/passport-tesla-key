@@ -67,11 +67,6 @@ void pk_log_append(pk_log_t *log, pk_log_event_t event, bool slot_current,
     }
 }
 
-unsigned pk_log_count(const pk_log_t *log)
-{
-    return log ? log->count : 0;
-}
-
 bool pk_log_get(const pk_log_t *log, unsigned index, pk_log_record_t *out)
 {
     unsigned first;

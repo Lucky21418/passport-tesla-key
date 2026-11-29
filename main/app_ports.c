@@ -357,16 +357,6 @@ void app_ports_init(pk_app_t *app, pk_btn_adapter_t *btn, pk_ble_adapter_t *ble)
     app_ports_refresh_battery(app);
 }
 
-void app_ports_poll_buttons(pk_btn_adapter_t *btn, pk_ms_t now)
-{
-    int prev_locked = btn ? btn->locked : -1;
-
-    (void)pk_btn_adapter_poll(btn, now);
-    if (btn && btn->locked != prev_locked) {
-        ESP_LOGI(TAG, "btn locked=%d page=%d", btn->locked, s_bound_app ? (int)s_bound_app->page : -1);
-    }
-}
-
 void app_ports_poll_events(pk_app_t *app, pk_ms_t now)
 {
     port_event_t ev;

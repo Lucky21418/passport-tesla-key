@@ -90,7 +90,7 @@ void pk_ble_invalidate_in_flight(pk_app_t *app)
      * rebuild, or cancel. Call this BEFORE clearing has_pending so a
      * specific txn can be named; then always release the adapter slot.
      * The transport cancel hook is best-effort; a late packet must still
-     * fail pk_ble_match.
+     * fail transaction and scope matching.
      */
     if (app->has_pending) {
         txn = app->pending.id;
@@ -101,28 +101,6 @@ void pk_ble_invalidate_in_flight(pk_app_t *app)
         }
         (void)app->hal.ble->cancel(app->hal.ble_ctx, 0);
     }
-}
-
-bool pk_ble_match(const pk_app_t *app, pk_id_t txn, const pk_scope_t *scope)
-{
-    pk_scope_t cur;
-    if (!app || !app->has_pending || !scope) {
-        return false;
-    }
-    if (app->pending.id != txn) {
-        return false;
-    }
-    if (pk_time_due(app->now, app->pending.deadline)) {
-        return false;
-    }
-    cur = pk_app_scope(app);
-    /* Need vehicle + domain connection/session + the frozen txn scope.
-     * "BLE came from the same car" is not enough (C09 / M2 / LOCK 2.1).
-     * 待真机: official routing-address / request-hash correlation on this
-     * BLE stack. If association cannot be proven, do not confirm.
-     */
-    return pk_scope_same_vehicle_conn_session(&app->pending.scope, &cur) &&
-           pk_scope_same_vehicle_conn_session(scope, &app->pending.scope);
 }
 
 static pk_err_t send_built(pk_app_t *app, const pk_scope_t *scope,

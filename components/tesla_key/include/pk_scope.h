@@ -46,7 +46,6 @@ typedef struct {
 } pk_intent_t;
 
 void pk_scope_clear(pk_scope_t *s);
-bool pk_scope_equal(const pk_scope_t *a, const pk_scope_t *b);
 
 /* Match in-flight work: vehicle + domain connection/session + generation
  * + txn as required by the caller. A packet from "the same car over BLE"

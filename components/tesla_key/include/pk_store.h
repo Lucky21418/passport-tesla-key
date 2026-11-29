@@ -72,7 +72,6 @@ typedef struct {
 } pk_store_t;
 
 void pk_store_init(pk_store_t *s);
-void pk_store_reset_empty(pk_store_t *s);
 
 int pk_store_count(const pk_store_t *s);
 int pk_store_current(const pk_store_t *s);

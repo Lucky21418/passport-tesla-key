@@ -14,7 +14,6 @@
  *   - NimBLE Central + GATT Client (0x0211 / 0x0212 / 0x0213) wired to pk_protocol
  */
 void app_ports_init(pk_app_t *app, pk_btn_adapter_t *btn, pk_ble_adapter_t *ble);
-void app_ports_poll_buttons(pk_btn_adapter_t *btn, pk_ms_t now);
 bool app_ports_pop_button_sample(pk_btn_sample_t *out);
 int app_ports_latest_button_mv(void);
 void app_ports_poll_events(pk_app_t *app, pk_ms_t now);

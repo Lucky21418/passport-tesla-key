@@ -79,9 +79,6 @@ void pk_btn_adapter_init(pk_btn_adapter_t *ad, pk_app_t *app);
 /* Voltage-lock decoder. mv < 0 or valid=false is never a key press. */
 pk_err_t pk_btn_adapter_feed_mv(pk_btn_adapter_t *ad, pk_ms_t now, int mv, bool valid);
 
-/* If an ADC port is attached, read once and feed the decoder. */
-pk_err_t pk_btn_adapter_poll(pk_btn_adapter_t *ad, pk_ms_t now);
-
 /*
  * Safety net if a future glue still sees official BSP callbacks.
  * Only PRESS / RELEASE are forwarded. Click / double / long are counted

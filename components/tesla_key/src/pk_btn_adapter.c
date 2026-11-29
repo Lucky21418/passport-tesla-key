@@ -163,25 +163,6 @@ pk_err_t pk_btn_adapter_feed_mv(pk_btn_adapter_t *ad, pk_ms_t now, int mv, bool 
     return emit_lock_change(ad, now, previous, ad->locked);
 }
 
-pk_err_t pk_btn_adapter_poll(pk_btn_adapter_t *ad, pk_ms_t now)
-{
-    int mv = 0;
-    bool valid = false;
-    int rc;
-
-    if (!ad) {
-        return PK_ERR_INVALID;
-    }
-    if (!ad->adc.read_mv) {
-        return PK_ERR_NOT_WIRED;
-    }
-    rc = ad->adc.read_mv(ad->adc.read_ctx, &mv, &valid);
-    if (rc != 0) {
-        return pk_btn_adapter_feed_mv(ad, now, -1, false);
-    }
-    return pk_btn_adapter_feed_mv(ad, now, mv, valid);
-}
-
 pk_err_t pk_btn_adapter_on_bsp_event(pk_btn_adapter_t *ad, pk_ms_t now,
                                      int ladder_index, pk_btn_src_ev_t ev)
 {

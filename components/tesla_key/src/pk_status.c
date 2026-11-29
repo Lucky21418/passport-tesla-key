@@ -143,56 +143,6 @@ void pk_app_open_status(pk_app_t *app, pk_origin_t origin)
     pk_app_log(app, PK_LOG_EVENT_QUERY, PK_LOG_ERR_NONE);
 }
 
-static bool probe_sections(pk_app_t *app, uint8_t skip_mask)
-{
-    pk_pending_t *p;
-    int first;
-
-    if (!app || !app->connected || !app->paired ||
-        app->vehicle == PK_VEHICLE_NONE || app->busy || app->has_pending ||
-        app->page != PK_PAGE_SETTINGS) {
-        return false;
-    }
-    app->serial++;
-    app->status_step = 0;
-    app->status_skip_mask = skip_mask;
-    app->status_need_send = false;
-    app->field_count = 0;
-    first = status_next_section(app, 0);
-    if (first < 0) {
-        app->status_skip_mask = 0;
-        return false;
-    }
-    app->status_step = (uint8_t)first;
-    app->status_silent = true;
-    memset(&app->pending, 0, sizeof(app->pending));
-    p = &app->pending;
-    p->kind = PK_PENDING_STATUS;
-    p->id = app->serial;
-    p->scope = pk_app_scope(app);
-    p->deadline = status_section_deadline(app);
-    p->action = PK_ACTION_STATUS_READ;
-    app->has_pending = true;
-    pk_arbiter_invalidate(&app->keys);
-    pk_app_set_busy(app, true);
-    pk_ble_release_in_flight(app);
-    if (pk_ble_send_status_step(app, p->deadline) == PK_ERR_BLOCKED) {
-        app->has_pending = false;
-        app->status_silent = false;
-        app->status_skip_mask = 0;
-        pk_app_set_busy(app, false);
-        return false;
-    }
-    return true;
-}
-
-bool pk_app_probe_caps(pk_app_t *app)
-{
-    /* Only charge (0) and closures (3): the sections that carry port and
-     * sentry capability. Climate/drive/tires are skipped. */
-    return probe_sections(app, (uint8_t)((1u << 1) | (1u << 2) | (1u << 4)));
-}
-
 void pk_app_exit_status(pk_app_t *app)
 {
     if (!app) {

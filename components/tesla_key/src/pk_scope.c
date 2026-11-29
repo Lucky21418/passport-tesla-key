@@ -13,11 +13,6 @@ void pk_scope_clear(pk_scope_t *s)
     s->generation = 0;
 }
 
-bool pk_scope_equal(const pk_scope_t *a, const pk_scope_t *b)
-{
-    return pk_scope_full_match(a, b);
-}
-
 bool pk_scope_same_vehicle_conn_session(const pk_scope_t *a, const pk_scope_t *b)
 {
     if (!a || !b) {

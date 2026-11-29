@@ -11,12 +11,6 @@ bool pk_action_is_park_gated(pk_action_t a)
     return pk_risk_park_gated(pk_action_risk(a));
 }
 
-bool pk_setting_is_local(pk_setting_id_t k)
-{
-    return k == PK_SETTING_POWER || k == PK_SETTING_BRIGHTNESS ||
-           k == PK_SETTING_LOGS || k == PK_SETTING_HOTSPOT || k == PK_SETTING_RESET;
-}
-
 pk_action_t pk_setting_action(pk_setting_id_t k)
 {
     switch (k) {

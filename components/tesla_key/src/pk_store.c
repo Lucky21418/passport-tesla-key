@@ -72,19 +72,6 @@ void pk_store_init(pk_store_t *s)
     s->physical_nvs_attached = false; /* 待真机: real NVS is not wired */
 }
 
-void pk_store_reset_empty(pk_store_t *s)
-{
-    const pk_nvs_port_t *nvs = s ? s->nvs : NULL;
-    void *nvs_ctx = s ? s->nvs_ctx : NULL;
-    bool attached = s ? s->physical_nvs_attached : false;
-    pk_store_init(s);
-    if (s) {
-        s->nvs = nvs;
-        s->nvs_ctx = nvs_ctx;
-        s->physical_nvs_attached = attached;
-    }
-}
-
 int pk_store_count(const pk_store_t *s)
 {
     return s ? (int)live_count(&s->live) : 0;
