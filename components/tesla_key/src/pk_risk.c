@@ -21,10 +21,10 @@ pk_risk_t pk_action_risk(pk_action_t action)
     case PK_ACTION_HONK:
     case PK_ACTION_CLIMATE_ON:
     case PK_ACTION_PRECONDITION_MAX_ON:
-    /* Comfort settings are legitimate while driving and do not move the car
-     * or open a closure. They stay non-replayed and still need a deliberate
-     * gesture, but a P proof would be over-defense: it added a DriveState read
-     * and could refuse a seat heater at speed. */
+    /* Climate/defrost/seat/steering heat enums remain in the risk matrix and
+     * test fixtures as non-replayed RISKY actions (not park-gated or in the
+     * moving-blocked set as active product features), while their product
+     * settings entries are closed. */
     case PK_ACTION_SET_SENTRY:
     case PK_ACTION_SET_SEAT_HEAT:
     case PK_ACTION_SET_STEERING_HEAT:

@@ -8,11 +8,11 @@
  * not a new navigation level.
  *
  * Accepted gestures: short-● executes a normal row (or arms horn / opens
- * in-page editor for sentry and charge port); horn confirmation and charge
- * port open/close require a 1200 ms long press; double-● returns or cancels
- * an editor.
- *
- * Audio toggle stays hidden.
+ * in-page editor for sentry and charge port); brightness short-● opens its
+ * in-page editor; factory reset requires a 500 ms long press
+ * (setting_is_dangerous(PK_SETTING_RESET) + dot_hold_threshold_ms() ->
+ * PK_MAIN_HOLD_MS); horn confirmation and charge port open/close require a
+ * 1200 ms long press; double-● returns or cancels an editor.
  */
 
 static const pk_setting_id_t k_basic_settings[9] = {

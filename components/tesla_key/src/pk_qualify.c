@@ -10,13 +10,14 @@
  * First connect, vehicle sleep, or expired grant: explicit LOCK remains
  * available if the basic pairing is valid; dangerous actions stay off.
  *
- * Settings row 1 or a failed-save offer starts one bounded serial
- * DriveState + ClosuresState read, with no automatic wake.
- * After an insufficient read (including a normal timeout) and no confirmed
- * motion, present the existing offer focused on "唤醒车辆并检查" / "返回".
- * Only the user's ● on "唤醒车辆并检查" may issue one
- * VCSEC RKE_ACTION_WAKE_VEHICLE, then wait for a valid reply, then retry
- * the read. "返回" does not wake and does not replay an old command.
+ * Qualification checks are entered from the command gate (check-before-act in
+ * pk_command.c) and the sentry / charge-port failed-save recheck path, not
+ * from Settings row 1 (which is brightness in the current UI). One bounded
+ * DriveState + ClosuresState read runs with no automatic wake. When the read
+ * does not prove Park, finish_qualify_outcome() fails closed and reports
+ * PK_MSG_MOVING or PK_MSG_UNQUALIFIED without exposing qualification details
+ * or presenting a wake-offer dialog in the current UI (the wake-offer
+ * functions/page remain unwired).
  *
  * request_qualification(wake=true) is rejected unless the caller holds
  * the user-gesture token from that offer. A direct internal call cannot

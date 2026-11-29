@@ -11,7 +11,8 @@
 #include <string.h>
 
 /* ==========================================================================
- * Settings Metadata Helpers (5 BASIC Device Settings Rows, Table-Driven)
+ * Settings Metadata Helpers (9 Pro Settings Rows, Table-Driven)
+ * Matches the 9 items returned by pk_app_quick_settings().
  * ========================================================================== */
 
 typedef struct {
