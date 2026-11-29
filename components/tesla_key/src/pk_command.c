@@ -374,7 +374,8 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     app->serial++;
     pk_arbiter_invalidate(&app->keys);
     if (intent->action != PK_ACTION_CHARGE_PORT_OPEN &&
-        intent->action != PK_ACTION_CHARGE_PORT_CLOSE) {
+        intent->action != PK_ACTION_CHARGE_PORT_CLOSE &&
+        intent->action != PK_ACTION_SET_SENTRY) {
         app->edit_open = false;
         app->editing = false;
     }

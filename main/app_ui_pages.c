@@ -24,6 +24,7 @@ static const pk_setting_meta_t k_setting_meta[PK_SETTING_COUNT] = {
     [PK_SETTING_POWER]        = { "省电策略",     APP_ICON_MOON },
     [PK_SETTING_FLASH]        = { "寻车闪灯",     APP_ICON_BRIGHTNESS },
     [PK_SETTING_HORN]         = { "寻车鸣笛",     APP_ICON_BRIGHTNESS },
+    [PK_SETTING_SENTRY]       = { "哨兵",         APP_ICON_COG },
     [PK_SETTING_PORT]         = { "充电口",       APP_ICON_COG },
     [PK_SETTING_LOGS]         = { "日志与诊断",   APP_ICON_CLIPBOARD },
     [PK_SETTING_HOTSPOT]      = { "热点",         APP_ICON_WIFI },
@@ -61,6 +62,15 @@ static void format_setting_val(const pk_app_t *app, pk_setting_id_t id, char *ou
     case PK_SETTING_HORN:
         snprintf(out, n, !app->connected ? "请先重连"
                        : (app->horn_confirm_armed ? "长按1.2s" : "短按确认"));
+        return;
+    case PK_SETTING_SENTRY:
+        if (!app->connected) {
+            snprintf(out, n, "请先重连");
+        } else if (!app->caps.sentry_known) {
+            snprintf(out, n, "状态未读取");
+        } else {
+            snprintf(out, n, app->caps.sentry_armed ? "已开启" : "已关闭");
+        }
         return;
     case PK_SETTING_PORT:
         /* Item 17: when vehicle is not AWAKE, BodyControllerState latches
@@ -400,6 +410,13 @@ static void format_setting_editor_fields(const pk_app_t *app, char *info, size_t
         snprintf(info, info_n, "省电策略不会切断受保护的驾驶连接");
         snprintf(f0, f0_n, "模式：%s",
                  app->draft.power == PK_POWER_ENDURANCE ? "续航优先" : "体验优先");
+        return;
+    case PK_SETTING_SENTRY:
+        snprintf(info, info_n, "▲▼ 选开/关，按●保存执行");
+        snprintf(f0, f0_n, "目标：%s",
+                 app->draft.bool_enabled == PK_CAP_YES
+                     ? "开启"
+                     : (app->draft.bool_enabled == PK_CAP_NO ? "关闭" : "状态未读取"));
         return;
     case PK_SETTING_PORT:
         snprintf(info, info_n, "▲▼ 选开/关，长按1.2s●执行");

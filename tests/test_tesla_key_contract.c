@@ -1605,12 +1605,16 @@ static void test_direct_toggle_inline_feedback(void)
 
     app.caps.sentry_known = true;
     app.caps.sentry_armed = false;
-    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY), "sentry toggles directly");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) &&
+           app.page == PK_PAGE_SETTINGS && app.edit_open &&
+           app.edit_key == PK_SETTING_SENTRY &&
+           app.draft.bool_enabled == PK_CAP_UNKNOWN,
+           "sentry opens edit mode instead of blind toggle");
+    app.draft.bool_enabled = PK_CAP_YES;
+    expect(pk_app_save_editor(&app), "sentry saves explicit enable");
     expect(app.has_pending && app.pending.action == PK_ACTION_SET_SENTRY &&
            app.draft.bool_enabled == PK_CAP_YES,
-           "sentry target derived from last state");
-    expect(app.page == PK_PAGE_SETTINGS && !app.edit_open,
-           "sentry bypasses editor/confirm");
+           "sentry target is explicit enable");
 
     app.has_pending = false;
     app.busy = false;
@@ -1845,8 +1849,10 @@ static void test_check_before_act_from_side_and_settings(void)
     app.caps.sentry_known = true;
     app.caps.sentry_armed = false;
 
-    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY),
-           "sentry toggle commits directly without a park precheck");
+    (void)pk_app_activate_setting(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    expect(pk_app_save_editor(&app),
+           "sentry save commits directly without a park precheck");
     expect(app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
            app.pending.action == PK_ACTION_SET_SENTRY,
            "sentry toggle sends without freezing behind a qualification read");
@@ -3543,8 +3549,10 @@ static void test_command_observation_decoupling(void)
     app.caps.preconditioning = PK_CAP_UNKNOWN;
     app.caps.sentry_known = false;
     app.caps.port_open = PK_CAP_UNKNOWN;
-    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) && app.message == PK_MSG_UNQUALIFIED,
-           "decouple: sentry refuses UNKNOWN");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) &&
+               app.edit_open && app.edit_key == PK_SETTING_SENTRY &&
+               app.draft.bool_enabled == PK_CAP_UNKNOWN && !app.has_pending,
+           "decouple: sentry opens unselected editor without sending");
     expect(!pk_app_activate_setting(&app, PK_SETTING_PORT) &&
                app.edit_open && app.edit_key == PK_SETTING_PORT &&
                app.draft.bool_enabled == PK_CAP_UNKNOWN && !app.has_pending,
@@ -3552,8 +3560,10 @@ static void test_command_observation_decoupling(void)
 
     app.caps.sentry_known = true;
     app.caps.sentry_armed = false;
-    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY),
-           "decouple: sentry sends when reported disarmed");
+    (void)pk_app_activate_setting(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    expect(pk_app_save_editor(&app),
+           "decouple: sentry save sends when explicitly selected");
     expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
            "decouple: sentry ACCEPTED completes txn");
     expect(!app.caps.sentry_armed,
@@ -4002,14 +4012,13 @@ static void test_pro_p00_flash_horn_user_entry_nav(void)
         if (list[i] == PK_SETTING_FLASH) has_flash = true;
         if (list[i] == PK_SETTING_HORN) has_horn = true;
         if (list[i] == PK_SETTING_CLIMATE || list[i] == PK_SETTING_DEFOG ||
-            list[i] == PK_SETTING_SENTRY ||
             list[i] == PK_SETTING_VENT || list[i] == PK_SETTING_SEAT ||
             list[i] == PK_SETTING_STEERING) {
             has_unscoped = true;
         }
     }
-    expect(count == 8 && has_flash && has_horn && !has_unscoped,
-           "c07-entry: settings list includes FLASH, HORN, and PORT without unrelated Pro rows");
+    expect(count == 9 && has_flash && has_horn && !has_unscoped,
+           "c07-entry: settings list includes FLASH, HORN, SENTRY, and PORT without unrelated Pro rows");
 
     /* Real user path: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x2 -> FLASH -> short DOT */
     setup_connected_main_for_keys(&app, &ad, &btn);
@@ -4181,12 +4190,12 @@ static void test_pro_charge_port_c06_and_item17(void)
     expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS,
            "port-c06: 500ms hold on MAIN opens SETTINGS");
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 5; i++) {
         pk_ms_t t = 1800u + (pk_ms_t)(i * 150u);
         (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
         (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
     }
-    expect(app.focus == PK_SETTING_PORT, "port-c06: DOWN x4 reaches PK_SETTING_PORT");
+    expect(app.focus == PK_SETTING_PORT, "port-c06: DOWN x5 reaches PK_SETTING_PORT");
 
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -4430,6 +4439,134 @@ static void test_pro_charge_port_c06_and_item17(void)
     }
 }
 
+static void test_pro_sentry_c07_and_d09(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    int i;
+
+    /* 1. Real navigation: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x4 -> SENTRY -> short DOT
+     * opens in-page edit mode with unselected draft (PK_CAP_UNKNOWN), 0 writes, no wake.
+     * Note: caps.sentry_known is left false (unread) and caps.action[SET_SENTRY] is default UNKNOWN. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = false;
+    app.has_grant = false; /* motion unknown: D09 allows sentry without Park */
+    g_cap_writes = 0;
+
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
+    (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS && g_cap_writes == 0,
+           "sentry-c07: 500ms hold on MAIN opens SETTINGS with 0 writes (NoWake)");
+
+    for (i = 0; i < 4; i++) {
+        pk_ms_t t = 1800u + (pk_ms_t)(i * 150u);
+        (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    }
+    expect(app.focus == PK_SETTING_SENTRY && g_cap_writes == 0,
+           "sentry-c07: DOWN x4 reaches PK_SETTING_SENTRY with 0 writes (NoWake)");
+
+    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2580u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2580u + PK_DOUBLE_MS + 10u);
+    expect(app.edit_open && app.edit_key == PK_SETTING_SENTRY &&
+               app.draft.bool_enabled == PK_CAP_UNKNOWN && g_cap_writes == 0 && !app.has_pending,
+           "sentry-c07: short DOT opens unselected edit mode (0 writes, no wake)");
+
+    /* Attempt to save without selecting enabled true/false -> refused, 0 writes. */
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3080u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3080u + PK_DOUBLE_MS + 10u);
+    expect(app.editor_index == 1 && !app.editing && g_cap_writes == 0,
+           "sentry-c07: DOT moves focus to Save");
+    (void)pk_app_button_edge(&app, 3500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3580u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3580u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 0 && app.message == PK_MSG_EDITOR_RANGE && !app.has_pending,
+           "sentry-c07: unselected Save refused (never defaults to off)");
+
+    /* Long press cancels edit mode and discards draft with 0 writes. */
+    (void)pk_app_button_edge(&app, 4000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 4000u + PK_MAIN_HOLD_MS);
+    (void)pk_app_button_edge(&app, 4550u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(!app.edit_open && app.focus == PK_SETTING_SENTRY && g_cap_writes == 0,
+           "sentry-c07: long DOT cancels edit mode and returns to SENTRY row");
+
+    /* Re-open edit mode -> select ON (enabled=true) -> Save -> sends single SetSentryMode(true)
+     * in motion-unknown state without requiring Park, and keeps edit save focus. */
+    (void)pk_app_button_edge(&app, 4700u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4780u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 4780u + PK_DOUBLE_MS + 10u);
+    (void)pk_app_button_edge(&app, 5200u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5250u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.draft.bool_enabled == PK_CAP_YES, "sentry-c07: arrow selects explicit ON");
+    (void)pk_app_button_edge(&app, 5400u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5480u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 5480u + PK_DOUBLE_MS + 10u);
+    (void)pk_app_button_edge(&app, 5900u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5980u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 5980u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
+               app.pending.bool_enabled == PK_CAP_YES && app.edit_open && app.editor_index == 1,
+           "sentry-c07: Save sends single SetSentryMode(true) without Park and keeps Save focus");
+    (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+
+    /* Select OFF (enabled=false) -> Save -> sends single SetSentryMode(false); timeout stays unconfirmed. */
+    g_cap_writes = 0;
+    app.draft.bool_enabled = PK_CAP_NO;
+    (void)pk_app_button_edge(&app, 6500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 6580u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 6580u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
+               app.pending.bool_enabled == PK_CAP_NO,
+           "sentry-c07: Save sends single SetSentryMode(false)");
+    pk_app_tick(&app, app.pending.deadline + 10u);
+    expect(!app.has_pending && g_cap_writes == 1 && app.message == PK_MSG_CMD_TIMEOUT,
+           "sentry-c07: timeout stays unconfirmed with 0 auto-retries");
+
+    /* 2. D09: known motion blocks sentry; observed capability insufficient blocks Save. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 30000u;
+    pk_app_begin_editor(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+    expect(!pk_app_save_editor(&app) && app.message == PK_MSG_MOVING && g_cap_writes == 0,
+           "sentry-d09: known motion blocks SetSentryMode");
+
+    app.moving = false;
+    app.motion = PK_MOTION_UNKNOWN;
+    app.caps.action[PK_ACTION_SET_SENTRY] = PK_CAP_NO;
+    expect(!pk_app_save_editor(&app) && app.message == PK_MSG_CAPABILITY && g_cap_writes == 0,
+           "sentry-c07: observed capability insufficient blocks Save");
+
+    /* 3. D08: known asleep + motion unknown (no Park required) -> confirmed Save issues 1 wake
+     * -> settle replays single SetSentryMode(true) without a 2nd wake. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.vcsec_status_valid = true;
+    app.vcsec_asleep = true;
+    app.has_grant = false;
+    pk_app_begin_editor(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+    expect(pk_app_save_editor(&app) && g_cap_writes == 1 &&
+               g_cap_frame.action == PK_ACTION_VCSEC_WAKE_ONCE &&
+               app.has_pending && app.pending.kind == PK_PENDING_WAKE_THEN && app.has_deferred,
+           "sentry-d08: confirmed Save while asleep starts 1 approved VCSEC wake");
+    app.pending.qphase = 1;
+    app.pending.deadline = app.now;
+    pk_app_tick(&app, app.now + 1u);
+    expect(g_cap_writes == 2 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
+               app.has_pending && app.pending.kind == PK_PENDING_COMMAND && app.wake_spent,
+           "sentry-d08: settle submits single SetSentryMode(true) without a 2nd wake");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4491,6 +4628,7 @@ int main(void)
     test_pro_p00_offline_body_spec_and_keys();
     test_pro_p02_no_driving_settings_entry();
     test_pro_charge_port_c06_and_item17();
+    test_pro_sentry_c07_and_d09();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

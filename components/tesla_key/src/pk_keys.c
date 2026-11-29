@@ -142,6 +142,11 @@ static void long_action(pk_app_t *app)
         (void)pk_app_commit_port_editor(app);
         return;
     }
+    if (app->page == PK_PAGE_SETTINGS && app->edit_open &&
+        app->edit_key == PK_SETTING_SENTRY) {
+        pk_app_cancel_editor(app);
+        return;
+    }
     if (app->page == PK_PAGE_SETTINGS && !app->edit_open &&
         setting_is_dangerous(app->focus)) {
         if (app->focus == PK_SETTING_HORN) {

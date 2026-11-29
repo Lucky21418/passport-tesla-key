@@ -15,11 +15,12 @@
  * Audio toggle stays hidden.
  */
 
-static const pk_setting_id_t k_basic_settings[8] = {
+static const pk_setting_id_t k_basic_settings[9] = {
     PK_SETTING_BRIGHTNESS,
     PK_SETTING_POWER,
     PK_SETTING_FLASH,
     PK_SETTING_HORN,
+    PK_SETTING_SENTRY,
     PK_SETTING_PORT,
     PK_SETTING_LOGS,
     PK_SETTING_HOTSPOT,
@@ -167,6 +168,7 @@ static bool cycle_editor_field(pk_app_t *app, int delta)
             (int)app->draft.bool_enabled, PK_CAP_NO, PK_CAP_YES, delta);
         return true;
     case PK_SETTING_PORT:
+    case PK_SETTING_SENTRY:
         app->draft.bool_enabled = (pk_cap_t)cycle_pair_val(
             (int)app->draft.bool_enabled, PK_CAP_YES, PK_CAP_NO, delta);
         return true;
@@ -331,6 +333,17 @@ static bool validate_remote_setting(pk_app_t *app, pk_setting_id_t key)
             return false;
         }
         return true;
+    case PK_SETTING_SENTRY:
+        if (app->draft.bool_enabled != PK_CAP_YES &&
+            app->draft.bool_enabled != PK_CAP_NO) {
+            pk_app_set_msg(app, PK_MSG_EDITOR_RANGE);
+            return false;
+        }
+        if (app->caps.action[PK_ACTION_SET_SENTRY] == PK_CAP_NO) {
+            pk_app_set_msg(app, PK_MSG_CAPABILITY);
+            return false;
+        }
+        return true;
     default:
         return true;
     }
@@ -358,23 +371,6 @@ bool pk_app_commit_port_editor(pk_app_t *app)
     return pk_app_commit(app, &intent, app->now);
 }
 
-static bool toggle_sentry_setting(pk_app_t *app)
-{
-    pk_intent_t intent;
-
-    if (!app->caps.sentry_known) {
-        pk_app_set_msg(app, PK_MSG_UNQUALIFIED);
-        return false;
-    }
-    /* Direct toggle from the last vehicle snapshot; no draft/confirm page. */
-    app->draft.bool_enabled = app->caps.sentry_armed ? PK_CAP_NO : PK_CAP_YES;
-    /* Same single gate: a stale/absent park grant must not turn this into a
-     * separate user qualification step. */
-    intent = pk_app_make_intent(app, PK_ACTION_SET_SENTRY);
-    intent.bool_enabled = app->draft.bool_enabled;
-    return pk_app_commit(app, &intent, app->now);
-}
-
 bool pk_app_save_editor(pk_app_t *app)
 {
     pk_setting_id_t key;
@@ -387,6 +383,10 @@ bool pk_app_save_editor(pk_app_t *app)
     key = app->edit_key;
     if (key == PK_SETTING_BRIGHTNESS || key == PK_SETTING_POWER) {
         return save_local_setting(app, key);
+    }
+    if (key == PK_SETTING_PORT) {
+        pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        return false;
     }
     if (!validate_remote_setting(app, key)) {
         return false;
@@ -445,7 +445,9 @@ bool pk_app_activate_setting(pk_app_t *app, pk_setting_id_t key)
         return false;
     }
     if (key == PK_SETTING_SENTRY) {
-        return toggle_sentry_setting(app);
+        /* STITCH C07: edit mode (explicit enabled true/false + Save, 0 writes, no wake). */
+        pk_app_begin_editor(app, PK_SETTING_SENTRY);
+        return false;
     }
     if (key == PK_SETTING_PORT) {
         /* STITCH C06: never toggle blindly; open explicit OPEN/CLOSE selector

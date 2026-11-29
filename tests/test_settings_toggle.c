@@ -122,11 +122,9 @@ static void test_short_act_and_double_back(void)
     pk_ble_adapter_t ad;
 
     setup(&app, &ad);
-    app.caps.sentry_known = true;
-    app.caps.sentry_armed = false;
-    app.focus = PK_SETTING_SENTRY;
+    app.focus = PK_SETTING_FLASH;
     tap_short(&app, 2000);
-    expect(g_writes == 1 && g_last_action == PK_ACTION_SET_SENTRY,
+    expect(g_writes == 1 && g_last_action == PK_ACTION_FLASH,
            "short tap executes a normal row");
 
     setup(&app, &ad);
@@ -170,16 +168,17 @@ static void test_main_long_opens_settings(void)
     expect(app.page == PK_PAGE_SETTINGS && !app.settings_quick_mode &&
            app.focus == PK_SETTING_BRIGHTNESS,
            "main long press opens BASIC 5-item settings");
-    expect(cnt == 8 && basic != NULL &&
+    expect(cnt == 9 && basic != NULL &&
            basic[0] == PK_SETTING_BRIGHTNESS &&
            basic[1] == PK_SETTING_POWER &&
            basic[2] == PK_SETTING_FLASH &&
            basic[3] == PK_SETTING_HORN &&
-           basic[4] == PK_SETTING_PORT &&
-           basic[5] == PK_SETTING_LOGS &&
-           basic[6] == PK_SETTING_HOTSPOT &&
-           basic[7] == PK_SETTING_RESET,
-           "Pro settings table exposes 8 settings including FLASH, HORN, and PORT");
+           basic[4] == PK_SETTING_SENTRY &&
+           basic[5] == PK_SETTING_PORT &&
+           basic[6] == PK_SETTING_LOGS &&
+           basic[7] == PK_SETTING_HOTSPOT &&
+           basic[8] == PK_SETTING_RESET,
+           "Pro settings table exposes 9 settings including FLASH, HORN, SENTRY, and PORT");
 }
 
 static void test_main_double_opens_status(void)
@@ -291,15 +290,19 @@ static void test_ack_updates_toggle_direction(void)
     setup(&app, &ad);
     app.caps.sentry_known = true;
     app.caps.sentry_armed = false;
-    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY), "sentry: enable");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) && app.edit_open &&
+               app.edit_key == PK_SETTING_SENTRY && app.draft.bool_enabled == PK_CAP_UNKNOWN,
+           "sentry: activate opens unselected edit mode");
+    app.draft.bool_enabled = PK_CAP_YES;
+    expect(pk_app_save_editor(&app), "sentry: save enable");
     expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
            "sentry: ACK");
     expect(!app.caps.sentry_armed,
            "sentry: ACCEPTED does not optimistically flip reported state");
-    app.caps.sentry_armed = true; /* vehicle observation updates reported state */
-    expect(pk_app_activate_setting(&app, PK_SETTING_SENTRY), "sentry: disable");
+    app.draft.bool_enabled = PK_CAP_NO;
+    expect(pk_app_save_editor(&app), "sentry: save disable");
     expect(app.pending.bool_enabled == PK_CAP_NO,
-           "sentry: next press follows vehicle-reported state");
+           "sentry: explicit save disable sends bool_enabled=NO");
 }
 
 static void test_basic_settings_and_car_list_convergence(void)
@@ -315,7 +318,7 @@ static void test_basic_settings_and_car_list_convergence(void)
     app.page = PK_PAGE_SETTINGS;
     app.focus = PK_SETTING_BRIGHTNESS;
 
-    /* Arrow navigation on 08 settings cycles strictly through the 8 Pro items */
+    /* Arrow navigation on 08 settings cycles strictly through the 9 Pro items */
     pk_app_settings_arrow(&app, 1);
     expect(app.focus == PK_SETTING_POWER, "settings arrow 1 -> POWER");
     pk_app_settings_arrow(&app, 1);
@@ -323,15 +326,17 @@ static void test_basic_settings_and_car_list_convergence(void)
     pk_app_settings_arrow(&app, 1);
     expect(app.focus == PK_SETTING_HORN, "settings arrow 3 -> HORN");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_PORT, "settings arrow 4 -> PORT");
+    expect(app.focus == PK_SETTING_SENTRY, "settings arrow 4 -> SENTRY");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_LOGS, "settings arrow 5 -> LOGS");
+    expect(app.focus == PK_SETTING_PORT, "settings arrow 5 -> PORT");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_HOTSPOT, "settings arrow 6 -> HOTSPOT");
+    expect(app.focus == PK_SETTING_LOGS, "settings arrow 6 -> LOGS");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_RESET, "settings arrow 7 -> RESET");
+    expect(app.focus == PK_SETTING_HOTSPOT, "settings arrow 7 -> HOTSPOT");
     pk_app_settings_arrow(&app, 1);
-    expect(app.focus == PK_SETTING_BRIGHTNESS, "settings arrow 8 wraps -> BRIGHTNESS");
+    expect(app.focus == PK_SETTING_RESET, "settings arrow 8 -> RESET");
+    pk_app_settings_arrow(&app, 1);
+    expect(app.focus == PK_SETTING_BRIGHTNESS, "settings arrow 9 wraps -> BRIGHTNESS");
     pk_app_settings_arrow(&app, -1);
     expect(app.focus == PK_SETTING_RESET, "settings arrow -1 wraps -> RESET");
 
