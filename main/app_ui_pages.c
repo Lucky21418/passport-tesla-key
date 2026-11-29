@@ -3,6 +3,7 @@
 #include "app_ports.h"
 #include "pk_copy.h"
 #include "pk_feedback.h"
+#include "pk_policy.h"
 #include "pk_risk.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
@@ -128,7 +129,7 @@ void app_ui_render_hold_gauge(app_ui_ctx_t *ctx, pk_action_t act,
 
     arc = lv_arc_create(ctx->body);
     lv_obj_set_size(arc, 104, 104);
-    lv_obj_set_pos(arc, (240 - 104) / 2, 24);
+    lv_obj_set_pos(arc, (PK_DISPLAY_WIDTH - 104) / 2, 24);
     lv_arc_set_rotation(arc, 270);
     lv_arc_set_bg_angles(arc, 0, 360);
     lv_arc_set_range(arc, 0, 100);
@@ -140,7 +141,7 @@ void app_ui_render_hold_gauge(app_ui_ctx_t *ctx, pk_action_t act,
     lv_obj_set_style_arc_width(arc, 5, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, lv_color_hex(COL_ARC_IND), LV_PART_INDICATOR);
 
-    create_icon(ctx->body, ico, COL_WHITE, (240 - 20) / 2, 24 + (104 - 20) / 2);
+    create_icon(ctx->body, ico, COL_WHITE, (PK_DISPLAY_WIDTH - 20) / 2, 24 + (104 - 20) / 2);
 
     snprintf(tbuf, sizeof(tbuf), "%u.%u 秒 / %u.%u 秒",
              (unsigned)(elapsed / 1000u), (unsigned)((elapsed % 1000u) / 100u),
@@ -663,7 +664,7 @@ void app_ui_render_page_vin(lv_obj_t *body, const pk_app_t *app)
         lv_obj_set_style_text_align(v2, LV_TEXT_ALIGN_RIGHT, 0);
     }
 
-    qr_card = ui_create_box(body, (240 - 66) / 2, 94, 66, 66, COL_WHITE, COL_CARD_BORDER, 4);
+    qr_card = ui_create_box(body, (PK_DISPLAY_WIDTH - 66) / 2, 94, 66, 66, COL_WHITE, COL_CARD_BORDER, 4);
     qr_img = lv_image_create(qr_card);
     lv_image_set_src(qr_img, app_vin_qr_dsc());
     lv_obj_set_style_image_recolor(qr_img, lv_color_hex(COL_BG), 0);

@@ -3,6 +3,7 @@
 #include "app_icons.h"
 #include "app_ports.h"
 #include "pk_copy.h"
+#include "pk_policy.h"
 #include "pk_risk.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
@@ -277,8 +278,9 @@ void app_ui_init(void)
     s_scr = lv_obj_create(NULL);
     style_reset_box(s_scr, COL_BG, 0, 0, 0);
 
-    /* 1. Top Bar (240x22) */
-    s_top_bar = ui_create_box(s_scr, 0, 0, 240, 22, COL_BAR_BG, 0, 0);
+    /* 1. Top Bar (PK_DISPLAY_WIDTH x PK_CHROME_TOP_PX = 240x22) */
+    s_top_bar = ui_create_box(s_scr, 0, 0, PK_DISPLAY_WIDTH, PK_CHROME_TOP_PX,
+                              COL_BAR_BG, 0, 0);
     lv_obj_set_style_border_side(s_top_bar, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(s_top_bar, 1, 0);
     lv_obj_set_style_border_color(s_top_bar, lv_color_hex(COL_BAR_BORDER), 0);
@@ -293,11 +295,15 @@ void app_ui_init(void)
     s_bar_batt_fill = ui_create_box(s_bar_batt_body, 1, 1, 0, 6, COL_MUTED, 0, 1);
     lv_obj_add_flag(s_bar_batt_fill, LV_OBJ_FLAG_HIDDEN);
 
-    /* 2. Body Container (240x262 at y=22) */
-    s_ctx.body = ui_create_box(s_scr, 0, 22, 240, 262, COL_BG, 0, 0);
+    /* 2. Body Container (PK_DISPLAY_WIDTH x (PK_DISPLAY_HEIGHT - PK_CHROME_TOP_PX - PK_CHROME_BOTTOM_PX) at y=PK_CHROME_TOP_PX) */
+    s_ctx.body = ui_create_box(s_scr, 0, PK_CHROME_TOP_PX, PK_DISPLAY_WIDTH,
+                               PK_DISPLAY_HEIGHT - PK_CHROME_TOP_PX - PK_CHROME_BOTTOM_PX,
+                               COL_BG, 0, 0);
 
-    /* 3. Bottom Footer (240x36 at y=284) */
-    s_foot = ui_create_box(s_scr, 0, 284, 240, 36, COL_FOOT_BG, 0, 0);
+    /* 3. Bottom Footer (PK_DISPLAY_WIDTH x PK_CHROME_BOTTOM_PX at y=PK_DISPLAY_HEIGHT - PK_CHROME_BOTTOM_PX) */
+    s_foot = ui_create_box(s_scr, 0, PK_DISPLAY_HEIGHT - PK_CHROME_BOTTOM_PX,
+                           PK_DISPLAY_WIDTH, PK_CHROME_BOTTOM_PX,
+                           COL_FOOT_BG, 0, 0);
     lv_obj_set_style_border_side(s_foot, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(s_foot, 1, 0);
     lv_obj_set_style_border_color(s_foot, lv_color_hex(COL_FOOT_BORDER), 0);

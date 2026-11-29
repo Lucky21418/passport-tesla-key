@@ -14,7 +14,9 @@
  * settings; long-● home.
  *
  * Visual contract (for a later renderer, not implemented here):
- * Chinese ≥ 12 px, top 22 / bottom 36, exact 240×320, no touch, no blur /
+ * Chinese ≥ PK_FONT_MIN_PX (12 px), top PK_CHROME_TOP_PX (22) /
+ * bottom PK_CHROME_BOTTOM_PX (36), exact PK_DISPLAY_WIDTH×PK_DISPLAY_HEIGHT (240×320),
+ * no touch, no blur /
  * filter / animation / remote assets. #E82127 only for unlock / real
  * alerts; cancel / reconnect / power-save are not red. Icons only from
  * the registered CBI / MDI set; do not claim Tesla official licensing.

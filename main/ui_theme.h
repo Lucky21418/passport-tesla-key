@@ -3,9 +3,10 @@
 
 #include "app_font_cjk.h"
 #include "lvgl.h"
+#include "pk_policy.h"
 
 /* ==========================================================================
- * Stitch "Tesla Bluetooth Key GUI" 240x320 Dark Instrument Palette
+ * Stitch "Tesla Bluetooth Key GUI" PK_DISPLAY_WIDTH x PK_DISPLAY_HEIGHT (240x320) Dark Instrument Palette
  * ========================================================================== */
 #define COL_BG          0x050507
 #define COL_BAR_BG      0x090A0F
@@ -32,7 +33,7 @@
 #define COL_ARC_IND     0xC8CDD8
 
 #define UI_MARGIN_X     8
-#define UI_CONTENT_W    224
+#define UI_CONTENT_W    (PK_DISPLAY_WIDTH - 2 * UI_MARGIN_X)
 
 static inline const lv_font_t *font_12(void)
 {
