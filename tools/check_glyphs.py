@@ -38,7 +38,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FONT_DIRS = ("assets/fonts", "main")
-DEFAULT_SOURCE_DIRS = ("main",)
+DEFAULT_SOURCE_DIRS = ("main", "components/tesla_key/src")
 SOURCE_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".hpp"}
 IGNORE_MARKER = "glyph-check: ignore"
 ASCII_LIMIT = 0x80
