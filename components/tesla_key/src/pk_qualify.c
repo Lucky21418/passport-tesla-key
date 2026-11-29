@@ -21,7 +21,11 @@
  * (PK_CARSERVER_DATA_DRIVE, status section 2; ClosuresState is not
  * requested) with no automatic wake inside
  * pk_app_request_qualification(app, false, false) (when the vehicle is known
- * asleep, pk_command.c wakes first before reading). When the read does not
+ * asleep, pk_command.c wakes first before reading only for park-gated
+ * PK_DOMAIN_INFOTAINMENT actions such as charge-port open/close; park-gated
+ * PK_DOMAIN_VCSEC actions (frunk/trunk) call
+ * pk_app_request_qualification(app, false, false) directly without a prior
+ * wake). When the read does not
  * prove Park, finish_qualify_outcome() fails closed and reports
  * PK_MSG_MOVING or PK_MSG_UNQUALIFIED without exposing qualification details
  * or presenting a wake-offer dialog in the current UI (the wake-offer
