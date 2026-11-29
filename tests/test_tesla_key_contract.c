@@ -4567,6 +4567,130 @@ static void test_pro_sentry_c07_and_d09(void)
            "sentry-d08: settle submits single SetSentryMode(true) without a 2nd wake");
 }
 
+static void test_pro_low_severity_ui_and_horn_guards(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+
+    /* 1. No-vehicle MAIN: double click enters PK_PAGE_CARS, 0 writes. */
+    pk_app_init(&app, PK_VEHICLE_NONE, false);
+    app.awake = true;
+    app.now = 1000u;
+    g_cap_writes = 0;
+    expect(app.vehicle == PK_VEHICLE_NONE && app.page == PK_PAGE_MAIN,
+           "low-sev-1: starts on MAIN with no vehicle");
+    (void)pk_app_button_edge(&app, 1000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1060u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 1120u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1180u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && g_cap_writes == 0,
+           "low-sev-1: no-vehicle MAIN double click opens CARS with 0 writes");
+
+    /* 2. Unconnected MAIN: DOT click initiates reconnect, 0 writes, no queued action. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_set_connected(&app, false);
+    app.page = PK_PAGE_MAIN;
+    app.reconnect.active = false;
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 2100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2160u + PK_DOUBLE_MS + 10u);
+    expect(app.reconnect.active && g_cap_writes == 0 && !app.has_deferred && !app.has_pending,
+           "low-sev-1: unconnected MAIN DOT click starts reconnect with 0 writes and no queue");
+
+    /* 3. Unknown motion + not parked + locked: primary is UNLOCK, DOT submits UNLOCK,
+     *    no park proof granted, frunk/trunk blocked. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_motion_unknown(&app);
+    app.has_grant = false;
+    app.vcsec_status_valid = true;
+    app.vcsec_lock_state = PK_LOCK_READ_LOCKED;
+    expect(!pk_app_known_motion(&app) && !pk_app_parked(&app) &&
+               pk_app_primary(&app) == PK_ACTION_UNLOCK,
+           "low-sev-2: unknown motion + locked => primary is PK_ACTION_UNLOCK without park");
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 3100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3160u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_UNLOCK &&
+               !pk_app_parked(&app) && !app.has_grant,
+           "low-sev-2: DOT click sends UNLOCK without granting park");
+    app.has_pending = false;
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 4000u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4000u + 1500u, PK_KEY_UP, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 6000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 6000u + 1500u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 0,
+           "low-sev-2: frunk/trunk remain blocked when motion is unknown");
+
+    /* 4. Known motion: 500ms hold stays on MAIN with PK_MSG_DRV_MANAGEMENT, 0 writes;
+     *    double click still opens STATUS. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 30000u;
+    app.has_grant = false;
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS + 10u);
+    (void)pk_app_button_edge(&app, 1100u + PK_MAIN_HOLD_MS + 20u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_MAIN && g_cap_writes == 0 &&
+               app.message == PK_MSG_DRV_MANAGEMENT,
+           "low-sev-3: known-motion 500ms hold stays on MAIN with DRV_MANAGEMENT and 0 writes");
+    (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2060u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 2120u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2180u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_STATUS,
+           "low-sev-3: known-motion double click still opens STATUS");
+
+    /* 5. Horn arming cleared on invalidate, disconnect, sleep; aborted 1000ms hold disarms
+     *    and never re-arms after double-click window; genuine short click arms; 1.2s hold sends once. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_HORN;
+    app.horn_confirm_armed = true;
+    pk_app_invalidate(&app, PK_MSG_SWITCHED);
+    expect(!app.horn_confirm_armed, "low-sev-4: pk_app_invalidate clears horn_confirm_armed");
+
+    app.horn_confirm_armed = true;
+    pk_app_set_connected(&app, false);
+    expect(!app.horn_confirm_armed, "low-sev-4: disconnect clears horn_confirm_armed");
+
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_HORN;
+    app.horn_confirm_armed = true;
+    pk_app_sleep(&app);
+    expect(!app.horn_confirm_armed, "low-sev-4: pk_app_sleep clears horn_confirm_armed");
+
+    /* Aborted 1000ms hold while armed must disarm and NOT re-arm after PK_DOUBLE_MS. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_HORN;
+    app.horn_confirm_armed = true;
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2100u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2100u + PK_DOUBLE_MS + 20u);
+    expect(g_cap_writes == 0 && !app.horn_confirm_armed,
+           "low-sev-4: 1000ms aborted hold disarms and does not re-arm after double-click window");
+
+    /* Genuine short click still arms; subsequent 1.2s hold sends PK_ACTION_HONK once. */
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3080u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3080u + PK_DOUBLE_MS + 20u);
+    expect(g_cap_writes == 0 && app.horn_confirm_armed,
+           "low-sev-4: genuine short click arms horn confirmation");
+    (void)pk_app_button_edge(&app, 4000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 4000u + 1200u + 10u);
+    (void)pk_app_button_edge(&app, 4000u + 1200u + 30u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_HONK && !app.horn_confirm_armed,
+           "low-sev-4: armed 1.2s hold sends PK_ACTION_HONK once and disarms");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4629,6 +4753,7 @@ int main(void)
     test_pro_p02_no_driving_settings_entry();
     test_pro_charge_port_c06_and_item17();
     test_pro_sentry_c07_and_d09();
+    test_pro_low_severity_ui_and_horn_guards();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

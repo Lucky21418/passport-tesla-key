@@ -179,11 +179,11 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
                           "未添加车辆",
                           (msg && msg[0]) ? msg : "双击●进车辆列表添加");
         y += 71;
-        build_zone_card(body, y, zh, false, false, true, "前备箱", NULL, "未添加车辆");
+        build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "未添加车辆");
         y += zh + gap;
         build_zone_card(body, y, zh, true, false, false, "进入车辆列表", NULL, "双击 ●");
         y += zh + gap;
-        build_zone_card(body, y, zh, false, false, true, "后备箱", NULL, "未添加车辆");
+        build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "未添加车辆");
         return;
     }
 
@@ -192,11 +192,11 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
                           "请先重连",
                           (msg && msg[0]) ? msg : "单击●重连，不排队补发");
         y += 71;
-        build_zone_card(body, y, zh, false, false, true, "前备箱", NULL, "请先重连");
+        build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "请先重连");
         y += zh + gap;
         build_zone_card(body, y, zh, true, false, false, "重新连接", NULL, "单击 ●");
         y += zh + gap;
-        build_zone_card(body, y, zh, false, false, true, "后备箱", NULL, "请先重连");
+        build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "请先重连");
         return;
     }
 

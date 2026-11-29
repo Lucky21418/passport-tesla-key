@@ -172,16 +172,21 @@ static footer_spec_t footer_for_hold(pk_action_t hold_act)
 
 static footer_spec_t footer_for_main(const pk_app_t *app)
 {
+    const bool known_motion = pk_app_known_motion(app);
+    const char *hint = known_motion ? "双击● 状态" : "长按●设置 · 双击状态";
+    pk_action_t prim;
+
     if (app->vehicle == PK_VEHICLE_NONE) {
         return (footer_spec_t){ "▲ 不可用", "● 不可用", "▼ 不可用", "双击● 打开车辆列表", COL_MUTED };
     }
     if (!app->connected) {
         return (footer_spec_t){ "▲ 不可用", "● 重连", "▼ 不可用", "双击● 打开车辆列表", COL_WHITE };
     }
-    if (app->moving) {
-        return (footer_spec_t){ "▲ 不可用", "● 闭锁", "▼ 不可用", "长按●设置 · 双击状态", COL_WHITE };
+    if (known_motion) {
+        return (footer_spec_t){ "▲ 不可用", "● 闭锁", "▼ 不可用", hint, COL_WHITE };
     }
-    if (pk_app_primary(app) == PK_ACTION_VCSEC_GET_STATUS_ONCE) {
+    prim = pk_app_primary(app);
+    if (prim == PK_ACTION_VCSEC_GET_STATUS_ONCE) {
         const bool parked = pk_app_parked(app);
         return (footer_spec_t){
             parked ? "▲ 前备箱" : "▲ 不可用",
@@ -192,12 +197,15 @@ static footer_spec_t footer_for_main(const pk_app_t *app)
         };
     }
     if (!pk_app_parked(app)) {
-        return (footer_spec_t){ "▲ 不可用", "● 闭锁", "▼ 不可用", "长按●设置 · 双击状态", COL_WHITE };
+        if (prim == PK_ACTION_UNLOCK) {
+            return (footer_spec_t){ "▲ 不可用", "● 开锁", "▼ 不可用", hint, COL_ALERT };
+        }
+        return (footer_spec_t){ "▲ 不可用", "● 闭锁", "▼ 不可用", hint, COL_WHITE };
     }
-    if (pk_app_primary(app) == PK_ACTION_UNLOCK) {
-        return (footer_spec_t){ "▲ 前备箱", "● 开锁", "▼ 后备箱", "长按●设置 · 双击状态", COL_ALERT };
+    if (prim == PK_ACTION_UNLOCK) {
+        return (footer_spec_t){ "▲ 前备箱", "● 开锁", "▼ 后备箱", hint, COL_ALERT };
     }
-    return (footer_spec_t){ "▲ 前备箱", "● 闭锁", "▼ 后备箱", "长按●设置 · 双击状态", COL_WHITE };
+    return (footer_spec_t){ "▲ 前备箱", "● 闭锁", "▼ 后备箱", hint, COL_WHITE };
 }
 
 static footer_spec_t footer_for_page(const pk_app_t *app)

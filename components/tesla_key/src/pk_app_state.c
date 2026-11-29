@@ -121,6 +121,7 @@ void pk_app_invalidate(pk_app_t *app, pk_msg_id_t why)
     app->lock_fsm = PK_LOCK_FSM_IDLE;
     app->result_auto_return = false;
     app->side.active = false;
+    app->horn_confirm_armed = false;
     app->busy = false;
     pk_app_set_msg(app, why);
 }
@@ -194,6 +195,7 @@ void pk_app_sleep(pk_app_t *app)
     app->has_grant = false;
     pk_app_bump_generation(app);
     app->side.active = false;
+    app->horn_confirm_armed = false;
     /* Screen sleep is not navigation out of VIN; AP keeps its 120s cap. */
     if (app->page != PK_PAGE_VIN) {
         pk_app_close_ap(app, "screen-sleep");

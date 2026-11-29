@@ -72,6 +72,44 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertNotIn("锁车", m.group(1))
         self.assertNotIn("闭锁", m.group(1))
 
+    def test_pro_low_severity_main_ui_and_footer_honesty(self) -> None:
+        ui = read("main/app_ui.c")
+        pages = read("main/app_ui_pages.c")
+
+        main_page = function_body(pages, "app_ui_render_page_main")
+        no_veh = main_page[main_page.index("app->vehicle == PK_VEHICLE_NONE"):]
+        no_veh = no_veh[:no_veh.index("if (!app->connected)")]
+        self.assertNotIn("前备箱", no_veh)
+        self.assertNotIn("后备箱", no_veh)
+        self.assertIn("不可用", no_veh)
+        self.assertIn("进入车辆列表", no_veh)
+
+        unconn = main_page[main_page.index("if (!app->connected)"):]
+        unconn = unconn[:unconn.index("if (app->moving)")]
+        self.assertNotIn("前备箱", unconn)
+        self.assertNotIn("后备箱", unconn)
+        self.assertIn("不可用", unconn)
+        self.assertIn("重新连接", unconn)
+
+        self.assertIn("PK_PAGE_OFFLINE", ui)
+        self.assertIn("▲ 闪灯", ui)
+        self.assertIn("● 重连", ui)
+        self.assertIn("长▼ 鸣笛", ui)
+
+        footer_body = function_body(ui, "footer_for_main")
+        self.assertIn("pk_app_known_motion(app)", footer_body)
+        km_branch = footer_body[footer_body.index("if (known_motion)"):]
+        km_branch = km_branch[:km_branch.index("prim = pk_app_primary(app);")]
+        self.assertNotIn("长按●设置", km_branch)
+
+        unparked = footer_body[footer_body.index("if (!pk_app_parked(app))"):]
+        unparked = unparked[:unparked.index("if (prim == PK_ACTION_UNLOCK)",
+                                           unparked.index("}") + 1)]
+        self.assertIn("prim == PK_ACTION_UNLOCK", unparked)
+        self.assertIn("● 开锁", unparked)
+        self.assertIn("▲ 不可用", unparked)
+        self.assertIn("▼ 不可用", unparked)
+
 
 if __name__ == "__main__":
     unittest.main()

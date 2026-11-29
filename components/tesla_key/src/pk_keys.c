@@ -284,6 +284,13 @@ void pk_keys_dot_release(pk_app_t *app, pk_ms_t t)
     } else if (!k->consumed && held >= dot_hold_threshold_ms(app)) {
         long_action(app);
         k->consumed = true;
+    } else if (!k->consumed &&
+               app->page == PK_PAGE_SETTINGS && !app->edit_open &&
+               app->focus == PK_SETTING_HORN && held >= PK_MAIN_HOLD_MS) {
+        /* Aborted horn confirmation hold (>=500ms, <1200ms): never fall back to short-click arming. */
+        app->horn_confirm_armed = false;
+        pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        k->consumed = true;
     } else if (!k->consumed) {
         k->deadline = t + PK_DOUBLE_MS;
         k->deadline_valid = true;
