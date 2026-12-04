@@ -504,6 +504,11 @@ size_t pk_proto_encode_carserver_get_data(uint32_t category_mask, uint8_t *out, 
 #define PK_CARSERVER_DATA_TIRES    (1u << 4)
 
 #define PK_STATUS_SECTION_COUNT 5
+#define PK_STATUS_SECTION_CHARGE   0
+#define PK_STATUS_SECTION_CLIMATE  1
+#define PK_STATUS_SECTION_DRIVE    2
+#define PK_STATUS_SECTION_CLOSURES 3
+#define PK_STATUS_SECTION_TIRES    4
 size_t pk_proto_encode_status_section(int section, uint8_t *out, size_t cap);
 
 size_t pk_proto_encode_action_payload(pk_action_t action,

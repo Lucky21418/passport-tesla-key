@@ -488,6 +488,12 @@ bool pk_app_command_result(pk_app_t *app, pk_id_t op_id, pk_cmd_result_t result,
             /* OPEN ack has no ChargeState. Arm a silent follow-up so later
              * CLOSE is not permanently blocked on cable UNKNOWN. */
             (void)pk_app_request_charge_state_probe(app);
+        } else if (action == PK_ACTION_SET_SENTRY) {
+            /* Short ActionStatus does not carry ClosuresState.sentry_mode_state.
+             * Arm a silent ClosuresState read so a later authenticated field 19
+             * can confirm the switch. Do not invent On/Off from the ACK, and
+             * do not reissue SET_SENTRY if this follow-up times out. */
+            (void)pk_app_request_closures_state_probe(app);
         }
     } else if (result == PK_CMD_RESULT_REJECTED) {
         pk_app_set_msg(app, PK_MSG_CMD_REJECTED);

@@ -1379,9 +1379,8 @@ static void apply_infotain_caps(pk_app_t *app, const pk_proto_carserver_resp_t *
     if (cresp->has_vehicle_data) {
         app->caps.adapter_verified = true;
     }
-    if (cresp->sentry_present) {
-        app->caps.sentry_known = true;
-        app->caps.sentry_armed = cresp->sentry_armed;
+    if (cresp->has_closures_state) {
+        pk_app_apply_sentry_state(app, true, cresp->sentry_present, cresp->sentry_armed);
     }
     if (cresp->has_charge_state) {
         pk_app_apply_charge_state(app,

@@ -382,6 +382,18 @@ void pk_app_apply_charge_state(pk_app_t *app, bool cable_present, bool cable_con
  * is sent on the next pk_app_status_pump / tick. No-op if not connected,
  * not AWAKE, or another pending already owns the wire. */
 bool pk_app_request_charge_state_probe(pk_app_t *app);
+/* Apply ClosuresState.sentry_mode_state (official vehicle.proto field 19)
+ * from an authenticated CarServer VehicleData observation. If this snapshot
+ * has no ClosuresState, leave the last sentry caps untouched. If ClosuresState
+ * is present but field 19 is missing or not citable, keep the product state
+ * unknown; never invent Off or On. sentry_armed is only written when the
+ * official field is present (Off = off; Idle/Armed/Aware/Panic/Quiet = on). */
+void pk_app_apply_sentry_state(pk_app_t *app, bool closures_present,
+                               bool sentry_present, bool sentry_armed);
+/* Arm a silent, page-preserving ClosuresState read (section 3 only), used to
+ * confirm sentry after SET_SENTRY is accepted. Same no-op rules as the
+ * ChargeState probe. Timeout must not reissue SET_SENTRY. */
+bool pk_app_request_closures_state_probe(pk_app_t *app);
 /* Vehicle fault (UniversalMessage.MessageFault_E). Authenticated=false denotes
  * an outer unprotected fault (weak fault / resync hint; never presented as
  * cryptographically authenticated rejection, preserves unknown outcome). */

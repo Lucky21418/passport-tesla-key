@@ -376,6 +376,23 @@ void pk_app_apply_charge_state(pk_app_t *app, bool cable_present, bool cable_con
     }
 }
 
+void pk_app_apply_sentry_state(pk_app_t *app, bool closures_present,
+                               bool sentry_present, bool sentry_armed)
+{
+    if (!app || !closures_present) {
+        return;
+    }
+    if (sentry_present) {
+        app->caps.sentry_known = true;
+        app->caps.sentry_armed = sentry_armed;
+        return;
+    }
+    /* Official ClosuresState.sentry_mode_state was missing in this snapshot.
+     * Keep unknown; do not invent Off or On from absence. */
+    app->caps.sentry_known = false;
+    app->caps.sentry_armed = false;
+}
+
 void pk_app_protocol_fault_ex(pk_app_t *app, int fault, bool from_vcsec, bool authenticated)
 {
     pk_pending_kind_t kind = PK_PENDING_NONE;

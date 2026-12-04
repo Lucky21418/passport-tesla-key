@@ -295,12 +295,15 @@ void pk_app_status_pump(pk_app_t *app)
     }
 }
 
-bool pk_app_request_charge_state_probe(pk_app_t *app)
+static bool request_status_section_probe(pk_app_t *app, int section)
 {
     pk_pending_t *p;
     pk_page_t page;
 
     if (!app || !app->connected || app->vehicle == PK_VEHICLE_NONE) {
+        return false;
+    }
+    if (section < 0 || section >= PK_STATUS_SECTION_COUNT) {
         return false;
     }
     if (!app->vcsec_status_valid || app->vcsec_asleep) {
@@ -318,9 +321,10 @@ bool pk_app_request_charge_state_probe(pk_app_t *app)
     pk_ble_release_in_flight(app);
     app->serial++;
     app->status_silent = true;
-    app->status_step = 0;
-    /* Only ChargeState (section 0); skip climate/drive/closures/tires. */
-    app->status_skip_mask = (uint8_t)(((1u << PK_STATUS_SECTION_COUNT) - 1u) & ~(1u << 0));
+    app->status_step = (uint8_t)section;
+    /* Request only the chosen VehicleData section; skip the rest. */
+    app->status_skip_mask = (uint8_t)(((1u << PK_STATUS_SECTION_COUNT) - 1u) &
+                                      ~(1u << section));
     app->status_phase[0] = '\0';
     memset(&app->pending, 0, sizeof(app->pending));
     p = &app->pending;
@@ -334,4 +338,14 @@ bool pk_app_request_charge_state_probe(pk_app_t *app)
     /* Must not change the current page (settings / port editor stay put). */
     app->page = page;
     return true;
+}
+
+bool pk_app_request_charge_state_probe(pk_app_t *app)
+{
+    return request_status_section_probe(app, PK_STATUS_SECTION_CHARGE);
+}
+
+bool pk_app_request_closures_state_probe(pk_app_t *app)
+{
+    return request_status_section_probe(app, PK_STATUS_SECTION_CLOSURES);
 }

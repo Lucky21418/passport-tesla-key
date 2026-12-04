@@ -5032,13 +5032,26 @@ static void test_pro_sentry_c07_and_d09(void)
                app.pending.bool_enabled == PK_CAP_YES && app.edit_open && app.editor_index == 1,
            "sentry-c07: Save sends single SetSentryMode(true) without Park and keeps Save focus");
     (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+    expect(app.status_silent && app.has_pending &&
+               app.pending.kind == PK_PENDING_STATUS &&
+               app.pending.action == PK_ACTION_STATUS_READ &&
+               g_cap_frame.action == PK_ACTION_SET_SENTRY,
+           "sentry-c07: ON accept arms silent ClosuresState follow-up, not a SET_SENTRY retry");
+    pk_app_tick(&app, app.pending.deadline);
+    expect(!app.status_silent && !app.has_pending && app.page == PK_PAGE_SETTINGS &&
+               app.edit_open,
+           "sentry-c07: closures follow-up timeout does not reissue SET_SENTRY");
 
-    /* Select OFF (enabled=false) -> Save -> sends single SetSentryMode(false); timeout stays unconfirmed. */
+    /* Select OFF (enabled=false) -> Save -> sends single SetSentryMode(false); timeout stays unconfirmed.
+     * Button times must be after the follow-up probe timeout (which advanced app.now). */
     g_cap_writes = 0;
     app.draft.bool_enabled = PK_CAP_NO;
-    (void)pk_app_button_edge(&app, 6500u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 6580u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 6580u + PK_DOUBLE_MS + 10u);
+    {
+        pk_ms_t off_t = app.now + 100u;
+        (void)pk_app_button_edge(&app, off_t, PK_KEY_DOT, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, off_t + 80u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        pk_app_tick(&app, off_t + 80u + PK_DOUBLE_MS + 10u);
+    }
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
                app.pending.bool_enabled == PK_CAP_NO,
            "sentry-c07: Save sends single SetSentryMode(false)");
@@ -5210,6 +5223,189 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
            "low-sev-4: armed 1.2s hold sends PK_ACTION_HONK once and disarms");
 }
 
+
+/* Constructed from official teslamotors/vehicle-command proto field numbers:
+ *   car_server.proto Response.actionStatus = 1, vehicleData = 2
+ *   vehicle.proto VehicleData.closures_state = 9
+ *   vehicle.proto ClosuresState.sentry_mode_state = 19
+ *   ClosuresState.SentryModeState Off=1 Idle=2 Armed=3 Aware=4 Panic=5 Quiet=6
+ * These bytes are not residual frames from passport-pro-bblog-20261203-2137.bin.
+ */
+static bool encode_official_closures_sentry(uint8_t *buf, size_t cap, size_t *written,
+                                            bool include_sentry, pb_size_t sentry_tag)
+{
+    CarServer_Response enc = CarServer_Response_init_zero;
+    pb_ostream_t os;
+
+    if (!buf || !written || cap == 0) {
+        return false;
+    }
+    enc.which_response_msg = CarServer_Response_vehicleData_tag;
+    enc.response_msg.vehicleData.has_closures_state = true;
+    if (include_sentry) {
+        enc.response_msg.vehicleData.closures_state.has_sentry_mode_state = true;
+        enc.response_msg.vehicleData.closures_state.sentry_mode_state.which_type = sentry_tag;
+    }
+    os = pb_ostream_from_buffer(buf, cap);
+    if (!pb_encode(&os, CarServer_Response_fields, &enc) || os.bytes_written == 0) {
+        return false;
+    }
+    *written = os.bytes_written;
+    return true;
+}
+
+static void test_sentry_confirms_from_official_authenticated_state(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    pk_proto_carserver_resp_t cr;
+    uint8_t buf[128];
+    size_t n = 0;
+    uint8_t expected[64];
+    size_t expected_len;
+    int writes_after_ack;
+    /* Official ActionStatus only: field 1, empty (OPERATIONSTATUS_OK). */
+    static const uint8_t short_ack[] = { 0x0a, 0x00 };
+
+    /* 1. Short confirmation without official sentry_mode_state must not write
+     * On/Off or present a confirmed switch. A silent ClosuresState follow-up
+     * may be armed; it is not a SET_SENTRY reissue. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    app.page = PK_PAGE_SETTINGS;
+    app.caps.sentry_known = false;
+    app.caps.sentry_armed = false;
+    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) && app.edit_open,
+           "sentry-confirm: unknown state opens editor without sending");
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+    expect(pk_app_save_editor(&app), "sentry-confirm: explicit ON is sent");
+    expect(app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
+               app.pending.action == PK_ACTION_SET_SENTRY && g_cap_writes == 1 &&
+               g_cap_frame.action == PK_ACTION_SET_SENTRY,
+           "sentry-confirm: one SET_SENTRY command is on the wire");
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(short_ack, sizeof(short_ack), &cr) &&
+               cr.has_action_status && cr.result == 0 && !cr.has_vehicle_data &&
+               !cr.has_closures_state && !cr.sentry_present,
+           "sentry-confirm: official short ActionStatus has no field 19");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "sentry-confirm: short ACK is accepted");
+    expect(!app.caps.sentry_known && !app.caps.sentry_armed &&
+               app.message == PK_MSG_CMD_ACCEPTED && !app.busy,
+           "sentry-confirm: short ACK does not invent On/Off or confirmed switch");
+    expect(app.has_pending && app.pending.kind == PK_PENDING_STATUS &&
+               app.pending.action == PK_ACTION_STATUS_READ && app.status_silent &&
+               app.status_step == (uint8_t)PK_STATUS_SECTION_CLOSURES,
+           "sentry-confirm: accepted command arms silent ClosuresState probe");
+    writes_after_ack = g_cap_writes;
+    pk_app_tick(&app, app.now + 10u);
+    expected_len = pk_proto_encode_carserver_get_data(PK_CARSERVER_DATA_CLOSURES,
+                                                      expected, sizeof(expected));
+    expect(g_cap_writes == writes_after_ack + 1 &&
+               g_cap_frame.action == PK_ACTION_STATUS_READ &&
+               expected_len == g_cap_frame.payload_len &&
+               memcmp(g_cap_frame.payload, expected, expected_len) == 0,
+           "sentry-confirm: follow-up is ClosuresState-only, not SET_SENTRY");
+
+    /* Previously known Off must also stay Off across a short ACK. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    app.page = PK_PAGE_SETTINGS;
+    app.caps.sentry_known = true;
+    app.caps.sentry_armed = false;
+    (void)pk_app_activate_setting(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    expect(pk_app_save_editor(&app), "sentry-confirm: known-off ON is sent");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "sentry-confirm: known-off ACK accepted");
+    expect(app.caps.sentry_known && !app.caps.sentry_armed,
+           "sentry-confirm: short ACK does not optimistic-write known Off to On");
+
+    /* 2. Authenticated official On/Off (and Idle as on) update product state. */
+    n = 0;
+    expect(encode_official_closures_sentry(buf, sizeof(buf), &n, true,
+                                           CarServer_ClosuresState_SentryModeState_Armed_tag),
+           "sentry-confirm: encode official Armed(3)");
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+               cr.has_closures_state && cr.sentry_present && cr.sentry_armed,
+           "sentry-confirm: parsed official Armed is present and on");
+    pk_app_apply_sentry_state(&app, cr.has_closures_state, cr.sentry_present, cr.sentry_armed);
+    expect(app.caps.sentry_known && app.caps.sentry_armed,
+           "sentry-confirm: official Armed updates product state to on");
+
+    n = 0;
+    expect(encode_official_closures_sentry(buf, sizeof(buf), &n, true,
+                                           CarServer_ClosuresState_SentryModeState_Idle_tag),
+           "sentry-confirm: encode official Idle(2)");
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+               cr.has_closures_state && cr.sentry_present && cr.sentry_armed,
+           "sentry-confirm: parsed official Idle counts as on");
+    pk_app_apply_sentry_state(&app, cr.has_closures_state, cr.sentry_present, cr.sentry_armed);
+    expect(app.caps.sentry_known && app.caps.sentry_armed,
+           "sentry-confirm: official Idle updates product state to on");
+
+    n = 0;
+    expect(encode_official_closures_sentry(buf, sizeof(buf), &n, true,
+                                           CarServer_ClosuresState_SentryModeState_Off_tag),
+           "sentry-confirm: encode official Off(1)");
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+               cr.has_closures_state && cr.sentry_present && !cr.sentry_armed,
+           "sentry-confirm: parsed official Off is present and off");
+    pk_app_apply_sentry_state(&app, cr.has_closures_state, cr.sentry_present, cr.sentry_armed);
+    expect(app.caps.sentry_known && !app.caps.sentry_armed,
+           "sentry-confirm: official Off updates product state to off");
+
+    /* 3. Official field missing or not citable stays unknown. A ChargeState-only
+     * snapshot (no ClosuresState) must not clear or invent sentry caps. */
+    n = 0;
+    expect(encode_official_closures_sentry(buf, sizeof(buf), &n, false, 0),
+           "sentry-confirm: encode ClosuresState without field 19");
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+               cr.has_closures_state && !cr.sentry_present,
+           "sentry-confirm: parsed ClosuresState has no citable sentry field");
+    pk_app_apply_sentry_state(&app, cr.has_closures_state, cr.sentry_present, cr.sentry_armed);
+    expect(!app.caps.sentry_known && !app.caps.sentry_armed,
+           "sentry-confirm: missing official field keeps unknown, not Off or On");
+
+    app.caps.sentry_known = true;
+    app.caps.sentry_armed = true;
+    pk_app_apply_sentry_state(&app, false, false, false);
+    expect(app.caps.sentry_known && app.caps.sentry_armed,
+           "sentry-confirm: snapshot without ClosuresState leaves last sentry caps");
+
+    /* 4. Probe timeout does not reissue SET_SENTRY and does not invent state. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    app.page = PK_PAGE_SETTINGS;
+    app.caps.sentry_known = true;
+    app.caps.sentry_armed = false;
+    (void)pk_app_activate_setting(&app, PK_SETTING_SENTRY);
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+    expect(pk_app_save_editor(&app), "sentry-confirm: timeout path sends once");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "sentry-confirm: timeout path ACK");
+    expect(app.status_silent && app.has_pending &&
+               app.pending.kind == PK_PENDING_STATUS,
+           "sentry-confirm: timeout path armed the closures probe");
+    pk_app_tick(&app, app.now + 10u);
+    writes_after_ack = g_cap_writes;
+    expect(g_cap_frame.action == PK_ACTION_STATUS_READ,
+           "sentry-confirm: timeout path follow-up is a status read");
+    pk_app_tick(&app, app.pending.deadline);
+    expect(!app.status_silent && !app.has_pending &&
+               app.caps.sentry_known && !app.caps.sentry_armed &&
+               g_cap_writes == writes_after_ack &&
+               g_cap_frame.action != PK_ACTION_SET_SENTRY,
+           "sentry-confirm: timeout does not reissue SET_SENTRY or invent state");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -5273,6 +5469,7 @@ int main(void)
     test_pro_p02_no_driving_settings_entry();
     test_pro_charge_port_c06_and_item17();
     test_charge_port_close_applies_follow_up_status();
+    test_sentry_confirms_from_official_authenticated_state();
     test_pro_sentry_c07_and_d09();
     test_pro_low_severity_ui_and_horn_guards();
     if (g_fail) {
