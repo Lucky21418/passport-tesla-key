@@ -226,6 +226,16 @@ typedef struct pk_app {
     pk_arbiter_t keys;
     pk_side_t side;
 
+    /* Left independent power key tracking (not on the ADC ladder). */
+    bool power_down;
+    pk_ms_t power_at;
+    bool power_consumed;
+    bool power_wake_cycle;
+    /* Set only by an awake long-press of the power key. Lets comfort
+     * (体验优先) enter deep sleep for this user request without changing
+     * the automatic experience-first policy after 30 s screen-off. */
+    bool user_deep_sleep_request;
+
     bool battery_known;
     int battery_percent;   /* only if battery_known; never display unknown as 0% */
     bool low_battery;

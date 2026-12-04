@@ -153,6 +153,10 @@ run_static_checks() {
         -o "${test_dir}/test_wake_only_cycle"
     "${test_dir}/test_wake_only_cycle"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "${tesla_key_inc[@]}" \
+        tests/test_power_key_sleep.c "${tesla_key_srcs[@]}" -lm \
+        -o "${test_dir}/test_power_key_sleep"
+    "${test_dir}/test_power_key_sleep"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "${tesla_key_inc[@]}" \
         tests/test_settings_toggle.c "${tesla_key_srcs[@]}" -lm \
         -o "${test_dir}/test_settings_toggle"
     "${test_dir}/test_settings_toggle"

@@ -254,6 +254,7 @@ void pk_keys_dot_press(pk_app_t *app, pk_ms_t t)
 
     if (!app->awake || app->consume_as_wake_only) {
         app->awake = true;
+        app->user_deep_sleep_request = false;
         k->consumed = true;
         k->wake_cycle = true;
         if (app->hal.backlight && app->hal.backlight->set_awake) {
@@ -359,6 +360,7 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
     app->last_activity = t;
     if (!app->awake || app->consume_as_wake_only) {
         app->awake = true;
+        app->user_deep_sleep_request = false;
         app->side.active = true;
         app->side.key = key;
         app->side.at = t;
@@ -509,17 +511,29 @@ void pk_power_press(pk_app_t *app, pk_ms_t t)
         return;
     }
     app->last_activity = t;
-    /* Product initials: ~0.5 s power-on, ~2 s power-off. 待真机.
-     * A power wake followed by a function key is still first-cycle wake-only
-     * for that function-key cycle if the screen was off.
+    /* Left power key: short = screen-off (same as 30 s auto), long
+     * (PK_POWER_SLEEP_HOLD_MS) = user deep sleep. PK_POWER_OFF_HOLD_MS
+     * shutdown remains unwired. A power wake followed by a function key
+     * is still first-cycle wake-only for that function-key cycle.
      */
-    if (!app->awake) {
+    if (app->power_down) {
+        return;
+    }
+    app->power_down = true;
+    app->power_at = t;
+    if (!app->awake || app->consume_as_wake_only) {
         app->awake = true;
+        app->user_deep_sleep_request = false;
         app->consume_as_wake_only = true;
+        app->power_wake_cycle = true;
+        app->power_consumed = true;
         if (app->hal.backlight && app->hal.backlight->set_awake) {
             (void)app->hal.backlight->set_awake(app->hal.backlight_ctx, true);
         }
+        return;
     }
+    app->power_wake_cycle = false;
+    app->power_consumed = false;
 }
 
 void pk_power_release(pk_app_t *app, pk_ms_t t)
@@ -528,5 +542,32 @@ void pk_power_release(pk_app_t *app, pk_ms_t t)
         return;
     }
     app->last_activity = t;
-    /* Off-hold handling is a later power-management concern; not wired. */
+    if (!app->power_down) {
+        return;
+    }
+    if (!app->power_consumed && !app->power_wake_cycle && app->awake) {
+        /* Short press while the screen is on: same screen-off as the
+         * 30 s idle timeout. Does not request deep sleep. */
+        pk_app_sleep(app);
+        app->power_consumed = true;
+    }
+    app->power_down = false;
+    app->power_wake_cycle = false;
+}
+
+void pk_power_tick(pk_app_t *app, pk_ms_t t)
+{
+    if (!app || !app->power_down || app->power_consumed ||
+        app->power_wake_cycle || !app->awake) {
+        return;
+    }
+    if ((t - app->power_at) < (pk_ms_t)PK_POWER_SLEEP_HOLD_MS) {
+        return;
+    }
+    /* Long press while the screen is on: user-initiated deep sleep.
+     * Still subject to pk_power_should_deep_sleep vetoes (drive link,
+     * desktop, AP, VIN, pending work). Not shutdown. */
+    app->user_deep_sleep_request = true;
+    pk_app_sleep(app);
+    app->power_consumed = true;
 }

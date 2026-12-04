@@ -8,6 +8,9 @@
  *
  * First complete key cycle after the screen is off only wakes, regardless
  * of hold length or which key (including a function key after a power wake).
+ * While the screen is on, a short power-key press enters the same screen-off
+ * as the 30 s idle timeout; a long press (PK_POWER_SLEEP_HOLD_MS) requests
+ * user deep sleep without wiring M12 shutdown (PK_POWER_OFF_HOLD_MS).
  * Both power profiles keep a protected driving BLE link. Low battery
  * suppresses the hotspot, decorative refresh, and extra scans, keeps LOCK
  * capability and a readable drive screen, and may deep sleep after screen-off
@@ -151,12 +154,8 @@ bool pk_power_should_deep_sleep(const pk_app_t *app)
     if (!app || app->awake) {
         return false;
     }
-    policy = pk_power_policy(pk_power_role(app));
-    if (!policy || !policy->allow_deep_sleep) {
-        return false;
-    }
-    /* In-flight work outranks every power-saving role, even when LOW_BATT
-     * wins the role priority. */
+    /* In-flight / protected work outranks every power-saving role and a
+     * user deep-sleep request, even when LOW_BATT wins the role priority. */
     if (app->moving) {
         return false;
     }
@@ -164,6 +163,16 @@ bool pk_power_should_deep_sleep(const pk_app_t *app)
         app->page == PK_PAGE_PAIR || app->pair_radio_held ||
         app->has_pending || app->reconnect.active ||
         app->lock_alert_active) {
+        return false;
+    }
+    /* Explicit power-key long press may deep sleep even under comfort
+     * (体验优先), which otherwise stays out of deep sleep after screen-off.
+     * Automatic 30 s screen-off does not set this flag. */
+    if (app->user_deep_sleep_request) {
+        return true;
+    }
+    policy = pk_power_policy(pk_power_role(app));
+    if (!policy || !policy->allow_deep_sleep) {
         return false;
     }
     return true;
