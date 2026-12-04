@@ -86,6 +86,7 @@ static void expire_pending(pk_app_t *app)
         pk_app_set_msg(app, PK_MSG_UNQUALIFIED);
     } else if (kind == PK_PENDING_STATUS) {
         app->has_deferred = false;
+        app->status_silent = false;
         if (app->wake_owner != PK_WAKE_OWNER_STATUS ||
             app->intent_deadline == 0 ||
             pk_time_due(app->now, app->intent_deadline)) {

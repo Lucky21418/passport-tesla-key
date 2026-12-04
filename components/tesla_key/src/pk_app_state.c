@@ -425,6 +425,7 @@ void pk_app_protocol_fault_ex(pk_app_t *app, int fault, bool from_vcsec, bool au
         app->vcsec_reconcile_next_ms = 0u;
     }
     if (kind == PK_PENDING_STATUS) {
+        app->status_silent = false;
         app->status_phase[0] = '\0';
         strncpy(app->status_phase,
                 fault == PK_PROTO_FAULT_RESPONSE_MTU_EXCEEDED ? "too_large" : "timeout",
@@ -499,6 +500,7 @@ bool pk_app_tx_failed(pk_app_t *app, pk_id_t txn_id, pk_tx_outcome_t outcome)
     pk_app_set_busy(app, false);
     pk_arbiter_invalidate(&app->keys);
     if (kind == PK_PENDING_STATUS) {
+        app->status_silent = false;
         strncpy(app->status_phase, "timeout", sizeof(app->status_phase) - 1);
         pk_app_set_msg(app, PK_MSG_STATUS_TIMEOUT);
     } else if (action == PK_ACTION_LOCK || kind == PK_PENDING_LOCK_VERIFY) {

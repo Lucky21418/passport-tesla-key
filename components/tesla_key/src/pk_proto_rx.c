@@ -768,10 +768,32 @@ bool pk_proto_parse_carserver_response(const uint8_t *buf, size_t len, pk_proto_
             if (ch->has_charging_state) {
                 out->charging_state = (int)ch->charging_state.which_type;
             }
-            if (ch->has_conn_charge_cable && ch->conn_charge_cable.which_type > 0u) {
+            if (ch->has_conn_charge_cable) {
+                unsigned cable = ch->conn_charge_cable.which_type;
+                /* Official CableType (ChargeState field 28): SNA=1, IEC=2,
+                 * SAE=3, GB_AC=4, GB_DC=5. There is no unplugged/Disconnected
+                 * arm, and no comment defining SNA as unplugged. IEC/SAE/GB_*
+                 * are present cable types and must not be written unplugged. */
+                if (cable == CarServer_ChargeState_CableType_IEC_tag ||
+                    cable == CarServer_ChargeState_CableType_SAE_tag ||
+                    cable == CarServer_ChargeState_CableType_GB_AC_tag ||
+                    cable == CarServer_ChargeState_CableType_GB_DC_tag) {
+                    out->cable_connected_present = true;
+                    out->cable_connected = true;
+                }
+            }
+            /* Official named disconnect is ChargeState.charging_state
+             * (field 1) ChargingState.Disconnected = 2, distinct from
+             * Unknown = 1. Only this observation may mark the cable as
+             * unplugged, and never against a present IEC/SAE/GB type.
+             * Explicit SNA, a missing field, or an uncited value stay
+             * unknown and must not become cable_connected = false. */
+            if (!(out->cable_connected_present && out->cable_connected) &&
+                ch->has_charging_state &&
+                ch->charging_state.which_type ==
+                    CarServer_ChargeState_ChargingState_Disconnected_tag) {
                 out->cable_connected_present = true;
-                out->cable_connected =
-                    (ch->conn_charge_cable.which_type != CarServer_ChargeState_CableType_SNA_tag);
+                out->cable_connected = false;
             }
             if (ch->has_timestamp && ts_to_ms(&ch->timestamp, &out->charge_ts_ms)) {
                 out->charge_ts_present = true;

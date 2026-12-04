@@ -124,6 +124,7 @@ bool pk_app_request_qualification(pk_app_t *app, bool wake, bool user_selected_w
     budget = wake ? pk_plan_deadline(PK_PLAN_WAKE_THEN_READ)
                      : pk_plan_deadline(PK_PLAN_QUALIFY);
 
+    app->status_silent = false;
     memset(&app->pending, 0, sizeof(app->pending));
     p = &app->pending;
     p->kind = PK_PENDING_QUALIFICATION;

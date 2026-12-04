@@ -4607,6 +4607,48 @@ static void test_pro_charge_port_c06_and_item17(void)
 }
 
 
+
+/*
+ * Encode a CarServer Response carrying only VehicleData.ChargeState.
+ * Synthetic official-proto payload, not a black-box capture.
+ * Official vehicle.proto ChargeState field numbers (re-fetched this ticket):
+ *   charging_state = 1 (ChargingState.Unknown=1, Disconnected=2)
+ *   conn_charge_cable = 28 (CableType.SNA=1, IEC=2, SAE=3, GB_AC=4, GB_DC=5)
+ *   charge_port_door_open = 127
+ */
+static bool encode_official_charge_state(uint8_t *buf, size_t cap, size_t *written,
+                                        bool has_cable, pb_size_t cable_tag,
+                                        bool has_charging, pb_size_t charging_tag,
+                                        bool door_open)
+{
+    CarServer_Response enc = CarServer_Response_init_zero;
+    pb_ostream_t os;
+
+    if (!buf || !written || cap == 0) {
+        return false;
+    }
+    enc.which_response_msg = CarServer_Response_vehicleData_tag;
+    enc.response_msg.vehicleData.has_charge_state = true;
+    if (has_cable) {
+        enc.response_msg.vehicleData.charge_state.has_conn_charge_cable = true;
+        enc.response_msg.vehicleData.charge_state.conn_charge_cable.which_type = cable_tag;
+    }
+    if (has_charging) {
+        enc.response_msg.vehicleData.charge_state.has_charging_state = true;
+        enc.response_msg.vehicleData.charge_state.charging_state.which_type = charging_tag;
+    }
+    enc.response_msg.vehicleData.charge_state.which_optional_charge_port_door_open =
+        CarServer_ChargeState_charge_port_door_open_tag;
+    enc.response_msg.vehicleData.charge_state.optional_charge_port_door_open
+        .charge_port_door_open = door_open;
+    os = pb_ostream_from_buffer(buf, cap);
+    if (!pb_encode(&os, CarServer_Response_fields, &enc) || os.bytes_written == 0) {
+        return false;
+    }
+    *written = os.bytes_written;
+    return true;
+}
+
 static void test_charge_port_close_applies_follow_up_status(void)
 {
     pk_app_t app;
@@ -4734,38 +4776,30 @@ static void test_charge_port_close_applies_follow_up_status(void)
            "close-gap: after real VCSEC only, CLOSE stays blocked on unknown cable");
 
     /*
-     * Synthetic official ChargeState, NOT present in the black box (the
-     * captured session never requested getChargeState). conn_charge_cable=SNA
-     * and charge_port_door_open=true are the official CarServer fields the
-     * silent probe is meant to collect.
+     * Synthetic official ChargeState payloads below are NOT black-box frames
+     * (the captured session never requested getChargeState). Field numbers
+     * follow official vehicle.proto: charging_state = 1 (Disconnected = 2),
+     * conn_charge_cable = 28 (SNA = 1, IEC = 2, SAE = 3, GB_AC = 4, GB_DC = 5),
+     * charge_port_door_open = 127.
      */
     {
-        CarServer_Response enc = CarServer_Response_init_zero;
         uint8_t buf[128];
-        pb_ostream_t os = pb_ostream_from_buffer(buf, sizeof(buf));
+        size_t n = 0;
 
-        enc.which_response_msg = CarServer_Response_vehicleData_tag;
-        enc.response_msg.vehicleData.has_charge_state = true;
-        enc.response_msg.vehicleData.charge_state.has_conn_charge_cable = true;
-        enc.response_msg.vehicleData.charge_state.conn_charge_cable.which_type =
-            CarServer_ChargeState_CableType_SNA_tag;
-        enc.response_msg.vehicleData.charge_state.which_optional_charge_port_door_open =
-            CarServer_ChargeState_charge_port_door_open_tag;
-        enc.response_msg.vehicleData.charge_state.optional_charge_port_door_open
-            .charge_port_door_open = true;
-        expect(pb_encode(&os, CarServer_Response_fields, &enc) && os.bytes_written > 0,
-               "close-gap: encode official ChargeState (SNA, door open)");
+        expect(encode_official_charge_state(buf, sizeof(buf), &n, true,
+                                            CarServer_ChargeState_CableType_SNA_tag,
+                                            false, 0, true),
+               "close-gap: encode official ChargeState (SNA, door open, no Disconnected)");
         memset(&cr, 0, sizeof(cr));
-        expect(pk_proto_parse_carserver_response(buf, os.bytes_written, &cr) &&
-                   cr.has_charge_state && cr.cable_connected_present &&
-                   !cr.cable_connected && cr.charge_port_door_open_present &&
-                   cr.charge_port_door_open,
-               "close-gap: parsed ChargeState is port open and cable unplugged");
+        expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+                   cr.has_charge_state && !cr.cable_connected_present &&
+                   cr.charge_port_door_open_present && cr.charge_port_door_open,
+               "close-gap: explicit SNA does not mark cable unplugged");
         pk_app_apply_charge_state(&app, cr.cable_connected_present, cr.cable_connected,
                                   cr.charge_port_door_open_present, cr.charge_port_door_open);
     }
-    expect(app.caps.port_open == PK_CAP_YES && app.caps.cable_connected == PK_CAP_NO,
-           "close-gap: official ChargeState sets port open and cable unplugged");
+    expect(app.caps.port_open == PK_CAP_YES && app.caps.cable_connected == PK_CAP_UNKNOWN,
+           "close-gap: SNA + open door leaves cable unknown, not unplugged");
     if (app.has_pending && app.pending.kind == PK_PENDING_STATUS) {
         (void)pk_app_status_advance(&app);
     }
@@ -4775,8 +4809,101 @@ static void test_charge_port_close_applies_follow_up_status(void)
     app.grant.scope = pk_app_scope(&app);
     app.grant.received = app.now;
     app.grant.until = app.now + 30000u;
+    expect(!app.has_pending && pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "close-gap: SNA without Disconnected still blocks CLOSE");
+    g_cap_writes = 0;
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_PORT;
+    app.edit_open = true;
+    app.edit_key = PK_SETTING_PORT;
+    app.draft.bool_enabled = PK_CAP_NO;
+    {
+        pk_ms_t hold_t = app.now + 100u;
+        (void)pk_app_button_edge(&app, hold_t, PK_KEY_DOT, PK_EDGE_PRESS);
+        app.has_grant = true;
+        app.grant.proof = true;
+        app.grant.parked = true;
+        app.grant.scope = pk_app_scope(&app);
+        app.grant.received = hold_t + 1000u;
+        app.grant.until = hold_t + 30000u;
+        pk_app_tick(&app, hold_t + 1200u);
+        (void)pk_app_button_edge(&app, hold_t + 1250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    }
+    expect(g_cap_writes == 0 && g_cap_frame.action != PK_ACTION_CHARGE_PORT_CLOSE,
+           "close-gap: SNA + open door 1.2s hold does not send CLOSE");
+    /* CLOSE refused only because cable is still unknown may arm a silent probe. */
+    if (app.has_pending && app.pending.kind == PK_PENDING_STATUS) {
+        (void)pk_app_status_advance(&app);
+    }
+
+    {
+        static const pb_size_t plugged_tags[] = {
+            CarServer_ChargeState_CableType_IEC_tag,
+            CarServer_ChargeState_CableType_SAE_tag,
+            CarServer_ChargeState_CableType_GB_AC_tag,
+            CarServer_ChargeState_CableType_GB_DC_tag,
+        };
+        unsigned i;
+
+        for (i = 0; i < (unsigned)(sizeof(plugged_tags) / sizeof(plugged_tags[0])); i++) {
+            uint8_t buf[128];
+            size_t n = 0;
+
+            app.caps.cable_connected = PK_CAP_UNKNOWN;
+            expect(encode_official_charge_state(buf, sizeof(buf), &n, true, plugged_tags[i],
+                                                false, 0, true),
+                   "close-gap: encode official ChargeState (IEC/SAE/GB, door open)");
+            memset(&cr, 0, sizeof(cr));
+            expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+                       cr.has_charge_state && cr.cable_connected_present && cr.cable_connected &&
+                       cr.charge_port_door_open_present && cr.charge_port_door_open,
+                   "close-gap: IEC/SAE/GB CableType is plugged, not unplugged");
+            pk_app_apply_charge_state(&app, cr.cable_connected_present, cr.cable_connected,
+                                      cr.charge_port_door_open_present, cr.charge_port_door_open);
+            expect(app.caps.port_open == PK_CAP_YES && app.caps.cable_connected == PK_CAP_YES,
+                   "close-gap: official CableType IEC/SAE/GB sets cable plugged");
+            expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+                       app.message == PK_MSG_CABLE,
+                   "close-gap: official plugged CableType blocks CLOSE");
+        }
+    }
+    g_cap_writes = 0;
+    intent = pk_app_make_intent(&app, PK_ACTION_CHARGE_PORT_CLOSE);
+    expect(!pk_app_commit(&app, &intent, app.now) && app.message == PK_MSG_CABLE &&
+               g_cap_writes == 0,
+           "close-gap: official plugged CableType sends no CLOSE");
+
+    {
+        uint8_t buf[128];
+        size_t n = 0;
+
+        app.caps.cable_connected = PK_CAP_UNKNOWN;
+        /* Official ChargingState.Disconnected = 2 at field 1; not a black-box frame. */
+        expect(encode_official_charge_state(buf, sizeof(buf), &n, false, 0, true,
+                                            CarServer_ChargeState_ChargingState_Disconnected_tag,
+                                            true),
+               "close-gap: encode official ChargeState (Disconnected, door open)");
+        memset(&cr, 0, sizeof(cr));
+        expect(pk_proto_parse_carserver_response(buf, n, &cr) &&
+                   cr.has_charge_state && cr.charging_state ==
+                       (int)CarServer_ChargeState_ChargingState_Disconnected_tag &&
+                   cr.cable_connected_present && !cr.cable_connected &&
+                   cr.charge_port_door_open_present && cr.charge_port_door_open,
+               "close-gap: parsed official Disconnected is port open and cable unplugged");
+        pk_app_apply_charge_state(&app, cr.cable_connected_present, cr.cable_connected,
+                                  cr.charge_port_door_open_present, cr.charge_port_door_open);
+    }
+    expect(app.caps.port_open == PK_CAP_YES && app.caps.cable_connected == PK_CAP_NO,
+           "close-gap: official ChargingState.Disconnected sets cable unplugged");
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = app.now;
+    app.grant.until = app.now + 30000u;
     expect(!app.has_pending && pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) == NULL,
-           "close-gap: CLOSE is allowed once port is open and cable is unplugged");
+           "close-gap: CLOSE is allowed once port is open and official Disconnected is observed");
 
     g_cap_writes = 0;
     app.page = PK_PAGE_SETTINGS;
@@ -4797,7 +4924,38 @@ static void test_charge_port_close_applies_follow_up_status(void)
         (void)pk_app_button_edge(&app, hold_t + 1250u, PK_KEY_DOT, PK_EDGE_RELEASE);
     }
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_CLOSE,
-           "close-gap: after official ChargeState, 1.2s CLOSE sends chargePortDoorClose");
+           "close-gap: after official Disconnected, 1.2s CLOSE sends chargePortDoorClose");
+
+    /* Silent-probe status_silent must clear on timeout and on a later full
+     * status page, or subsequent status fields would be dropped. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    expect(pk_app_request_charge_state_probe(&app) && app.status_silent &&
+               app.has_pending && app.pending.kind == PK_PENDING_STATUS,
+           "close-gap: silent probe arms status_silent");
+    pk_app_tick(&app, app.pending.deadline);
+    expect(!app.status_silent && !app.has_pending,
+           "close-gap: probe timeout clears status_silent");
+    pk_app_open_status(&app, PK_ORIGIN_LIST);
+    expect(app.page == PK_PAGE_STATUS && !app.status_silent &&
+               app.has_pending && app.pending.kind == PK_PENDING_STATUS,
+           "close-gap: later full status page is not silent");
+    {
+        pk_scope_t scope = app.pending.scope;
+        pk_status_input_t in = {
+            .request_id = app.pending.id,
+            .scope = &scope,
+            .name = "charge_state",
+            .value = 2,
+            .present = true,
+            .sample_present = false,
+            .sampled = 0,
+            .unit_verified = false,
+            .clock_verified = false,
+        };
+        expect(pk_app_status_field(&app, &in) && app.field_count == 1,
+               "close-gap: later full status page still accepts fields");
+    }
 }
 
 static void test_pro_sentry_c07_and_d09(void)

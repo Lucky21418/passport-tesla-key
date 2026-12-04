@@ -77,6 +77,8 @@ void pk_app_open_status(pk_app_t *app, pk_origin_t origin)
         (app->has_pending && app->pending.kind != PK_PENDING_STATUS)) {
         return;
     }
+    /* A leftover silent ChargeState probe must not drop full status fields. */
+    app->status_silent = false;
     pk_arbiter_invalidate(&app->keys);
     app->origin = app->moving ? PK_ORIGIN_DRIVING : origin;
     if (app->page != PK_PAGE_STATUS) {

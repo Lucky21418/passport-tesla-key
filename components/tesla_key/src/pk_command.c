@@ -386,6 +386,7 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     /* A background status probe may still own the one-shot wire slot. Cancel it
      * before a user gesture; never overwrite an active transaction. */
     pk_ble_release_in_flight(app);
+    app->status_silent = false;
     app->serial++;
     pk_arbiter_invalidate(&app->keys);
     if (intent->action != PK_ACTION_CHARGE_PORT_OPEN &&

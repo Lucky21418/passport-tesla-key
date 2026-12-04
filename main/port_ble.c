@@ -1249,6 +1249,10 @@ static void handle_vcsec_msg(pk_app_t *app, const uint8_t *plain, size_t plain_l
          * promotes lock verification to confirmed (authenticated=false). */
         if (!crypto_auth) {
             pk_app_vcsec_status_observed(app, vresp.sleep_status == 2, vresp.lock_state);
+        } else {
+            /* Item 17: apply this frame's vehicleSleepStatus to vcsec_asleep
+             * before chargePort, including on the lock-verify path. */
+            pk_app_vcsec_status(app, vresp.sleep_status == 2, vresp.lock_state);
         }
         pk_lock_packet_t pkt = {
             .request_id        = app->pending.id,

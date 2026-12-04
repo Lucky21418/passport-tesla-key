@@ -374,7 +374,8 @@ void pk_app_vcsec_status_observed(pk_app_t *app, bool asleep, pk_lock_read_t loc
  * the vehicle is asleep (item 17), or the closure is unknown. */
 void pk_app_apply_vcsec_charge_port(pk_app_t *app, pk_closure_t charge_port);
 /* Apply official ChargeState fields already parsed from CarServer.
- * present flags follow the parser; cable uses conn_charge_cable (SNA = unplugged). */
+ * present flags follow the parser. Unplugged is official ChargingState.Disconnected
+ * only; CableType IEC/SAE/GB_* stay plugged. CableType.SNA is not unplugged. */
 void pk_app_apply_charge_state(pk_app_t *app, bool cable_present, bool cable_connected,
                                bool port_present, bool port_open);
 /* Arm a silent, page-preserving ChargeState read (section 0 only). The write
