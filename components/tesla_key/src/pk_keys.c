@@ -358,6 +358,14 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
         return false;
     }
     app->last_activity = t;
+    /* STATUS ▼ aliases power even when waking from screen-off so the
+     * first cycle is the power wake-only path (C11) and release clears
+     * the power latch. */
+    if (app->page == PK_PAGE_STATUS && key == PK_KEY_DOWN) {
+        app->power_alias_down = true;
+        pk_power_press(app, t);
+        return false;
+    }
     if (!app->awake || app->consume_as_wake_only) {
         app->awake = true;
         app->user_deep_sleep_request = false;
@@ -455,7 +463,15 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
 
 void pk_side_release(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
 {
-    if (!app || !app->side.active || app->side.key != key) {
+    if (!app) {
+        return;
+    }
+    /* STATUS ▼ power alias may be active without side.active. */
+    if (key == PK_KEY_DOWN && app->power_alias_down) {
+        pk_power_release(app, t);
+        return;
+    }
+    if (!app->side.active || app->side.key != key) {
         return;
     }
     app->last_activity = t;
@@ -511,10 +527,13 @@ void pk_power_press(pk_app_t *app, pk_ms_t t)
         return;
     }
     app->last_activity = t;
-    /* Left power key: short = screen-off (same as 30 s auto), long
-     * (PK_POWER_SLEEP_HOLD_MS) = user deep sleep. PK_POWER_OFF_HOLD_MS
-     * shutdown remains unwired. A power wake followed by a function key
-     * is still first-cycle wake-only for that function-key cycle.
+    /* Logical power key (STATUS ▼ fallback on this board): short =
+     * screen-off (same as 30 s auto), long (PK_POWER_SLEEP_HOLD_MS) =
+     * user deep sleep. PK_POWER_OFF_HOLD_MS shutdown remains unwired.
+     * The first complete cycle that wakes the device is wake-only; once
+     * that cycle ends (release), the next power gesture may screen-off
+     * or sleep. A power press that has not yet been released still arms
+     * consume_as_wake_only so an intervening function key stays wake-only.
      */
     if (app->power_down) {
         return;
@@ -551,8 +570,15 @@ void pk_power_release(pk_app_t *app, pk_ms_t t)
         pk_app_sleep(app);
         app->power_consumed = true;
     }
+    /* Ending the wake-only power cycle clears the latch so the next
+     * power gesture (short screen-off / long deep sleep) can run. Do not
+     * require a later ▲/●/▼ cycle before power works again. */
+    if (app->power_wake_cycle) {
+        app->consume_as_wake_only = false;
+    }
     app->power_down = false;
     app->power_wake_cycle = false;
+    app->power_alias_down = false;
 }
 
 void pk_power_tick(pk_app_t *app, pk_ms_t t)

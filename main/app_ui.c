@@ -249,7 +249,7 @@ static footer_spec_t footer_for_page(const pk_app_t *app)
         return (footer_spec_t){
             pk_app_known_motion(app) ? "▲ —" : "▲ 车辆列表",
             app->connected ? "● 重读状态" : ((app->origin == PK_ORIGIN_DRIVING) ? "● 返回主屏" : "● 返回列表"),
-            "▼ —", "双击● 返回", COL_WHITE
+            "▼ 关屏", "长▼ 休眠 · 双击● 返回", COL_WHITE
         };
     case PK_PAGE_PAIR:
         return (footer_spec_t){

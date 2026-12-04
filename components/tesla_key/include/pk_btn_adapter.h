@@ -24,11 +24,13 @@ extern "C" {
  *   2 = ▼  (2.2 kΩ, 447–1900 mV)
  *   ≥ 1900 mV is released. A failed or negative reading is never a key.
  *
- * The left power key is a separate GPIO, not on this ladder.
+ * The board's left power key is a pure hardware power switch: it is not
+ * on this ladder, has no MCU GPIO in bsp_pins.h, and firmware cannot
+ * observe press/release. pk_btn_adapter_power_edge remains the logical
+ * entry for host tests / a future observable line. On device, STATUS ▼
+ * aliases the power state machine instead.
  *
- * ADC / GPIO are not physically attached in this phase. Feeding samples
- * is how a later poller or a host harness talks to the app. A NULL read
- * hook returns PK_ERR_NOT_WIRED and invents no press.
+ * Feeding ADC samples is how main / a host harness talks to the app.
  *
  * 待真机: window mid-points on the current board, 40/120 ms compensation
  * versus the 180 ms / 500 ms contract, missed edges under BLE / draw
