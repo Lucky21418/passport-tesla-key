@@ -369,6 +369,18 @@ void pk_app_vcsec_status(pk_app_t *app, bool asleep, pk_lock_read_t lock_state);
 /* S2 §1: Non-authoritative Legacy VCSEC observation; updates display-only fields
  * and never feeds security/authorization or confirms lock/unlock. */
 void pk_app_vcsec_status_observed(pk_app_t *app, bool asleep, pk_lock_read_t lock_state);
+/* Apply an authenticated AWAKE VCSEC chargePort observation to caps.port_open.
+ * Does not invent cable/plug state. No-op when VCSEC status is unconfirmed,
+ * the vehicle is asleep (item 17), or the closure is unknown. */
+void pk_app_apply_vcsec_charge_port(pk_app_t *app, pk_closure_t charge_port);
+/* Apply official ChargeState fields already parsed from CarServer.
+ * present flags follow the parser; cable uses conn_charge_cable (SNA = unplugged). */
+void pk_app_apply_charge_state(pk_app_t *app, bool cable_present, bool cable_connected,
+                               bool port_present, bool port_open);
+/* Arm a silent, page-preserving ChargeState read (section 0 only). The write
+ * is sent on the next pk_app_status_pump / tick. No-op if not connected,
+ * not AWAKE, or another pending already owns the wire. */
+bool pk_app_request_charge_state_probe(pk_app_t *app);
 /* Vehicle fault (UniversalMessage.MessageFault_E). Authenticated=false denotes
  * an outer unprotected fault (weak fault / resync hint; never presented as
  * cryptographically authenticated rejection, preserves unknown outcome). */

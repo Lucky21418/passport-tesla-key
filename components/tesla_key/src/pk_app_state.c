@@ -343,6 +343,39 @@ void pk_app_vcsec_status_observed(pk_app_t *app, bool asleep, pk_lock_read_t loc
     }
 }
 
+void pk_app_apply_vcsec_charge_port(pk_app_t *app, pk_closure_t charge_port)
+{
+    if (!app || charge_port == PK_CLOSURE_UNKNOWN) {
+        return;
+    }
+    /* Item 17: latched closed/open while asleep or unconfirmed is not current. */
+    if (!app->vcsec_status_valid || app->vcsec_asleep) {
+        return;
+    }
+    if (charge_port == PK_CLOSURE_CLOSED) {
+        app->caps.port_open = PK_CAP_NO;
+    } else {
+        /* OPEN, AJAR, OPENING, CLOSING, FAILED_UNLATCH: not fully closed. */
+        app->caps.port_open = PK_CAP_YES;
+    }
+}
+
+void pk_app_apply_charge_state(pk_app_t *app, bool cable_present, bool cable_connected,
+                               bool port_present, bool port_open)
+{
+    if (!app) {
+        return;
+    }
+    if (cable_present) {
+        app->caps.cable_connected = cable_connected ? PK_CAP_YES : PK_CAP_NO;
+    }
+    if (port_present) {
+        app->caps.port_open = port_open ? PK_CAP_YES : PK_CAP_NO;
+        app->caps.action[PK_ACTION_CHARGE_PORT_OPEN] = PK_CAP_YES;
+        app->caps.action[PK_ACTION_CHARGE_PORT_CLOSE] = PK_CAP_YES;
+    }
+}
+
 void pk_app_protocol_fault_ex(pk_app_t *app, int fault, bool from_vcsec, bool authenticated)
 {
     pk_pending_kind_t kind = PK_PENDING_NONE;

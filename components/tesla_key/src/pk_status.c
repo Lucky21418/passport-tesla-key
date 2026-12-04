@@ -292,3 +292,44 @@ void pk_app_status_pump(pk_app_t *app)
         }
     }
 }
+
+bool pk_app_request_charge_state_probe(pk_app_t *app)
+{
+    pk_pending_t *p;
+    pk_page_t page;
+
+    if (!app || !app->connected || app->vehicle == PK_VEHICLE_NONE) {
+        return false;
+    }
+    if (!app->vcsec_status_valid || app->vcsec_asleep) {
+        return false;
+    }
+    if (app->has_deferred || app->busy) {
+        return false;
+    }
+    /* Do not steal a user command, qualification, or a full status page read. */
+    if (app->has_pending) {
+        return false;
+    }
+
+    page = app->page;
+    pk_ble_release_in_flight(app);
+    app->serial++;
+    app->status_silent = true;
+    app->status_step = 0;
+    /* Only ChargeState (section 0); skip climate/drive/closures/tires. */
+    app->status_skip_mask = (uint8_t)(((1u << PK_STATUS_SECTION_COUNT) - 1u) & ~(1u << 0));
+    app->status_phase[0] = '\0';
+    memset(&app->pending, 0, sizeof(app->pending));
+    p = &app->pending;
+    p->kind = PK_PENDING_STATUS;
+    p->id = app->serial;
+    p->scope = pk_app_scope(app);
+    p->deadline = status_section_deadline(app);
+    p->action = PK_ACTION_STATUS_READ;
+    app->has_pending = true;
+    app->status_need_send = true;
+    /* Must not change the current page (settings / port editor stay put). */
+    app->page = page;
+    return true;
+}

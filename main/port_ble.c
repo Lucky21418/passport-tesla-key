@@ -1261,11 +1261,17 @@ static void handle_vcsec_msg(pk_app_t *app, const uint8_t *plain, size_t plain_l
             .complete          = true,
         };
         (void)pk_app_lock_packet(app, &pkt);
+        if (crypto_auth) {
+            pk_app_apply_vcsec_charge_port(app, vresp.charge_port);
+        }
         return;
     }
     if (vresp.has_vehicle_status) {
         if (crypto_auth) {
             pk_app_vcsec_status(app, vresp.sleep_status == 2, vresp.lock_state);
+            /* Apply before the !has_pending early return: GET_STATUS_ONCE
+             * replies clear pending and must still update port_open. */
+            pk_app_apply_vcsec_charge_port(app, vresp.charge_port);
         } else {
             /* Display-only observation; never sets vcsec_status_valid or
              * feeds pk_app_can_vcsec_unlock / unlock confirmation. */
@@ -1374,14 +1380,10 @@ static void apply_infotain_caps(pk_app_t *app, const pk_proto_carserver_resp_t *
         app->caps.sentry_armed = cresp->sentry_armed;
     }
     if (cresp->has_charge_state) {
-        if (cresp->cable_connected_present) {
-            app->caps.cable_connected = cresp->cable_connected ? PK_CAP_YES : PK_CAP_NO;
-        }
-        if (cresp->charge_port_door_open_present) {
-            app->caps.port_open = cresp->charge_port_door_open ? PK_CAP_YES : PK_CAP_NO;
-            app->caps.action[PK_ACTION_CHARGE_PORT_OPEN] = PK_CAP_YES;
-            app->caps.action[PK_ACTION_CHARGE_PORT_CLOSE] = PK_CAP_YES;
-        }
+        pk_app_apply_charge_state(app,
+                                  cresp->cable_connected_present, cresp->cable_connected,
+                                  cresp->charge_port_door_open_present,
+                                  cresp->charge_port_door_open);
     }
     if (cresp->has_climate_state) {
         int i;
@@ -2000,6 +2002,7 @@ static void handle_rx_frame(pk_app_t *app, int slot, uint32_t conn_gen,
                 if (pk_proto_parse_vcsec_response(s_rx_plain, plain_len, &vresp) &&
                     vresp.has_vehicle_status) {
                     pk_app_vcsec_status(app, vresp.sleep_status == 2, vresp.lock_state);
+                    pk_app_apply_vcsec_charge_port(app, vresp.charge_port);
                 }
             } else if (rmsg.from_domain == PK_PROTO_DOMAIN_INFOTAINMENT) {
                 pk_proto_carserver_resp_t cresp;

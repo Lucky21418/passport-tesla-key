@@ -12,6 +12,9 @@
 #include "pk_store.h"
 #include "../main/key_guard.h"
 
+#include <pb_encode.h>
+#include "car_server.pb.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -4603,6 +4606,200 @@ static void test_pro_charge_port_c06_and_item17(void)
     }
 }
 
+
+static void test_charge_port_close_applies_follow_up_status(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    pk_intent_t intent;
+    pk_proto_vcsec_resp_t vr;
+    pk_proto_carserver_resp_t cr;
+    static const uint8_t open_ack[] = { 0x0a, 0x00 };
+    /* Measured Pro residual VCSEC VehicleStatus from
+     * passport-pro-bblog-20261203-2137.bin (four identical 20-byte frames).
+     * chargePort=OPEN, AWAKE, PRESENT; no vehicleLockState; no ChargeState. */
+    static const uint8_t pro_20[] = {
+        0x0a, 0x12, 0x0a, 0x02, 0x38, 0x01, 0x18, 0x01,
+        0x20, 0x02, 0x38, 0x01, 0x42, 0x06, 0x08, 0x02, 0x10, 0x01, 0x18, 0x01
+    };
+    uint8_t expected[64];
+    size_t expected_len;
+    pk_page_t page_before;
+
+    /* A. Cable unknown still blocks CLOSE; no CLOSE frame is sent. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    grant_parked_for_keys(&app);
+    app.caps.port_open = PK_CAP_YES;
+    app.caps.cable_connected = PK_CAP_UNKNOWN;
+    g_cap_writes = 0;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "close-gap: unknown cable still blocks CLOSE");
+    intent = pk_app_make_intent(&app, PK_ACTION_CHARGE_PORT_CLOSE);
+    expect(!pk_app_commit(&app, &intent, app.now) && app.message == PK_MSG_CABLE,
+           "close-gap: unknown-cable commit is refused");
+    pk_app_tick(&app, app.now + 10u);
+    expect(g_cap_frame.action != PK_ACTION_CHARGE_PORT_CLOSE,
+           "close-gap: unknown cable never sends CHARGE_PORT_CLOSE");
+
+    /* B. Explicitly plugged cable still blocks CLOSE; no CLOSE frame is sent. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    grant_parked_for_keys(&app);
+    app.caps.port_open = PK_CAP_YES;
+    app.caps.cable_connected = PK_CAP_YES;
+    g_cap_writes = 0;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "close-gap: plugged cable still blocks CLOSE");
+    intent = pk_app_make_intent(&app, PK_ACTION_CHARGE_PORT_CLOSE);
+    expect(!pk_app_commit(&app, &intent, app.now) && app.message == PK_MSG_CABLE &&
+               g_cap_writes == 0,
+           "close-gap: plugged cable sends no frame (including no CLOSE)");
+
+    /* Item 17: unconfirmed or asleep VCSEC must not apply chargePort. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.caps.port_open = PK_CAP_UNKNOWN;
+    pk_app_apply_vcsec_charge_port(&app, PK_CLOSURE_OPEN);
+    expect(app.caps.port_open == PK_CAP_UNKNOWN &&
+               app.caps.cable_connected == PK_CAP_UNKNOWN,
+           "close-gap: unconfirmed VCSEC does not apply chargePort");
+    pk_app_vcsec_status(&app, true, PK_LOCK_READ_LOCKED);
+    app.caps.port_open = PK_CAP_UNKNOWN;
+    pk_app_apply_vcsec_charge_port(&app, PK_CLOSURE_OPEN);
+    expect(app.vcsec_asleep && app.caps.port_open == PK_CAP_UNKNOWN,
+           "close-gap: asleep VCSEC does not apply chargePort");
+
+    /* C. Successful OPEN + this session's real follow-up observations. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    grant_parked_for_keys(&app);
+    app.caps.cable_connected = PK_CAP_UNKNOWN;
+    app.caps.port_open = PK_CAP_UNKNOWN;
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_PORT;
+    pk_app_begin_editor(&app, PK_SETTING_PORT);
+    app.draft.bool_enabled = PK_CAP_YES;
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    app.grant.received = 3000u;
+    app.grant.until = 35000u;
+    pk_app_tick(&app, 2000u + 1200u);
+    (void)pk_app_button_edge(&app, 3250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN &&
+               app.has_pending && app.pending.kind == PK_PENDING_COMMAND,
+           "close-gap: 1.2s OPEN is sent");
+
+    memset(&cr, 0, sizeof(cr));
+    expect(pk_proto_parse_carserver_response(open_ack, sizeof(open_ack), &cr) &&
+               !cr.has_vehicle_data && !cr.has_charge_state &&
+               !cr.cable_connected_present && !cr.charge_port_door_open_present,
+           "close-gap: measured OPEN ack 0a00 has no ChargeState");
+    page_before = app.page;
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "close-gap: OPEN accepted");
+    expect(app.caps.port_open == PK_CAP_UNKNOWN &&
+               app.caps.cable_connected == PK_CAP_UNKNOWN,
+           "close-gap: OPEN accept does not optimistic-write port or cable caps");
+    expect(app.page == page_before && app.edit_open,
+           "close-gap: silent probe does not leave the port editor");
+    pk_app_tick(&app, app.now + 10u);
+    expected_len = pk_proto_encode_carserver_get_data(PK_CARSERVER_DATA_CHARGE,
+                                                      expected, sizeof(expected));
+    expect(g_cap_writes == 2 && g_cap_frame.action == PK_ACTION_STATUS_READ &&
+               expected_len == g_cap_frame.payload_len &&
+               memcmp(g_cap_frame.payload, expected, expected_len) == 0,
+           "close-gap: after OPEN, silent ChargeState-only probe is sent");
+
+    memset(&vr, 0, sizeof(vr));
+    expect(pk_proto_parse_vcsec_response(pro_20, sizeof(pro_20), &vr) &&
+               vr.has_vehicle_status && vr.has_closure_statuses &&
+               vr.charge_port == PK_CLOSURE_OPEN && vr.sleep_status == 1,
+           "close-gap: measured 20-byte VCSEC has chargePort OPEN and AWAKE");
+    pk_app_vcsec_status(&app, vr.sleep_status == 2, vr.lock_state);
+    pk_app_apply_vcsec_charge_port(&app, vr.charge_port);
+    expect(app.caps.port_open == PK_CAP_YES &&
+               app.caps.cable_connected == PK_CAP_UNKNOWN,
+           "close-gap: 20-byte updates port_open, does not invent cable unplugged");
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = app.now;
+    app.grant.until = app.now + 30000u;
+    expect(pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) != NULL &&
+               app.message == PK_MSG_CABLE,
+           "close-gap: after real VCSEC only, CLOSE stays blocked on unknown cable");
+
+    /*
+     * Synthetic official ChargeState, NOT present in the black box (the
+     * captured session never requested getChargeState). conn_charge_cable=SNA
+     * and charge_port_door_open=true are the official CarServer fields the
+     * silent probe is meant to collect.
+     */
+    {
+        CarServer_Response enc = CarServer_Response_init_zero;
+        uint8_t buf[128];
+        pb_ostream_t os = pb_ostream_from_buffer(buf, sizeof(buf));
+
+        enc.which_response_msg = CarServer_Response_vehicleData_tag;
+        enc.response_msg.vehicleData.has_charge_state = true;
+        enc.response_msg.vehicleData.charge_state.has_conn_charge_cable = true;
+        enc.response_msg.vehicleData.charge_state.conn_charge_cable.which_type =
+            CarServer_ChargeState_CableType_SNA_tag;
+        enc.response_msg.vehicleData.charge_state.which_optional_charge_port_door_open =
+            CarServer_ChargeState_charge_port_door_open_tag;
+        enc.response_msg.vehicleData.charge_state.optional_charge_port_door_open
+            .charge_port_door_open = true;
+        expect(pb_encode(&os, CarServer_Response_fields, &enc) && os.bytes_written > 0,
+               "close-gap: encode official ChargeState (SNA, door open)");
+        memset(&cr, 0, sizeof(cr));
+        expect(pk_proto_parse_carserver_response(buf, os.bytes_written, &cr) &&
+                   cr.has_charge_state && cr.cable_connected_present &&
+                   !cr.cable_connected && cr.charge_port_door_open_present &&
+                   cr.charge_port_door_open,
+               "close-gap: parsed ChargeState is port open and cable unplugged");
+        pk_app_apply_charge_state(&app, cr.cable_connected_present, cr.cable_connected,
+                                  cr.charge_port_door_open_present, cr.charge_port_door_open);
+    }
+    expect(app.caps.port_open == PK_CAP_YES && app.caps.cable_connected == PK_CAP_NO,
+           "close-gap: official ChargeState sets port open and cable unplugged");
+    if (app.has_pending && app.pending.kind == PK_PENDING_STATUS) {
+        (void)pk_app_status_advance(&app);
+    }
+    app.has_grant = true;
+    app.grant.proof = true;
+    app.grant.parked = true;
+    app.grant.scope = pk_app_scope(&app);
+    app.grant.received = app.now;
+    app.grant.until = app.now + 30000u;
+    expect(!app.has_pending && pk_app_guard(&app, PK_ACTION_CHARGE_PORT_CLOSE, NULL) == NULL,
+           "close-gap: CLOSE is allowed once port is open and cable is unplugged");
+
+    g_cap_writes = 0;
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_PORT;
+    app.edit_open = true;
+    app.edit_key = PK_SETTING_PORT;
+    app.draft.bool_enabled = PK_CAP_NO;
+    {
+        pk_ms_t hold_t = app.now + 100u;
+        (void)pk_app_button_edge(&app, hold_t, PK_KEY_DOT, PK_EDGE_PRESS);
+        app.has_grant = true;
+        app.grant.proof = true;
+        app.grant.parked = true;
+        app.grant.scope = pk_app_scope(&app);
+        app.grant.received = hold_t + 1000u;
+        app.grant.until = hold_t + 30000u;
+        pk_app_tick(&app, hold_t + 1200u);
+        (void)pk_app_button_edge(&app, hold_t + 1250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    }
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_CLOSE,
+           "close-gap: after official ChargeState, 1.2s CLOSE sends chargePortDoorClose");
+}
+
 static void test_pro_sentry_c07_and_d09(void)
 {
     pk_app_t app;
@@ -4917,6 +5114,7 @@ int main(void)
     test_pro_p00_offline_body_spec_and_keys();
     test_pro_p02_no_driving_settings_entry();
     test_pro_charge_port_c06_and_item17();
+    test_charge_port_close_applies_follow_up_status();
     test_pro_sentry_c07_and_d09();
     test_pro_low_severity_ui_and_horn_guards();
     if (g_fail) {

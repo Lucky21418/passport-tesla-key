@@ -52,6 +52,17 @@ static pk_cap_t cap_for_action(const pk_caps_t *c, pk_action_t a)
     return c->action[(unsigned)a];
 }
 
+static void maybe_probe_unknown_cable(pk_app_t *app, pk_action_t action)
+{
+    if (!app || action != PK_ACTION_CHARGE_PORT_CLOSE) {
+        return;
+    }
+    if (app->message != PK_MSG_CABLE || app->caps.cable_connected != PK_CAP_UNKNOWN) {
+        return;
+    }
+    (void)pk_app_request_charge_state_probe(app);
+}
+
 const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *params)
 {
     pk_msg_id_t why;
@@ -316,6 +327,7 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
              * a rejection: keep the previous intent, frozen parameters, wake owner,
              * spent bit, and deadline. */
             if (blocked && !(app->message == PK_MSG_UNQUALIFIED && (need_qual || asleep_info))) {
+                maybe_probe_unknown_cable(app, active.action);
                 pk_arbiter_invalidate(&app->keys);
                 return false;
             }
@@ -366,6 +378,7 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     }
     why = pk_app_guard(app, intent->action, intent);
     if (why) {
+        maybe_probe_unknown_cable(app, intent->action);
         pk_arbiter_invalidate(&app->keys);
         return false;
     }
@@ -462,7 +475,6 @@ bool pk_app_command_result(pk_app_t *app, pk_id_t op_id, pk_cmd_result_t result,
         return true;
     }
     action = app->pending.action;
-    (void)action;
     pk_ble_release_in_flight(app);
     app->has_pending = false;
     pk_app_set_busy(app, false);
@@ -471,6 +483,11 @@ bool pk_app_command_result(pk_app_t *app, pk_id_t op_id, pk_cmd_result_t result,
          * actuator has already reached the target state. Reported caps come
          * strictly from authenticated vehicle observations. */
         pk_app_set_msg(app, PK_MSG_CMD_ACCEPTED);
+        if (action == PK_ACTION_CHARGE_PORT_OPEN) {
+            /* OPEN ack has no ChargeState. Arm a silent follow-up so later
+             * CLOSE is not permanently blocked on cable UNKNOWN. */
+            (void)pk_app_request_charge_state_probe(app);
+        }
     } else if (result == PK_CMD_RESULT_REJECTED) {
         pk_app_set_msg(app, PK_MSG_CMD_REJECTED);
     } else {
