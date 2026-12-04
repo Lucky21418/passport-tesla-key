@@ -414,14 +414,14 @@ static void format_setting_editor_fields(const pk_app_t *app, char *info, size_t
                  app->draft.power == PK_POWER_ENDURANCE ? "续航优先" : "体验优先");
         return;
     case PK_SETTING_SENTRY:
-        snprintf(info, info_n, "▲▼ 选开/关，长按1.2s●执行");
+        snprintf(info, info_n, "▲▼ 选开/关，按●保存执行");
         snprintf(f0, f0_n, "目标：%s",
                  app->draft.bool_enabled == PK_CAP_YES
                      ? "开启"
                      : (app->draft.bool_enabled == PK_CAP_NO ? "关闭" : "状态未读取"));
         return;
     case PK_SETTING_PORT:
-        snprintf(info, info_n, "▲▼ 选开/关，长按1.2s●执行");
+        snprintf(info, info_n, "▲▼ 选开/关，按●保存执行");
         snprintf(f0, f0_n, "目标：%s",
                  app->draft.bool_enabled == PK_CAP_YES
                      ? "开启"

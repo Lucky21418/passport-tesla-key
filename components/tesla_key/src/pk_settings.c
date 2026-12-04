@@ -351,7 +351,7 @@ static bool validate_remote_setting(pk_app_t *app, pk_setting_id_t key)
     }
 }
 
-/* STITCH C06 + C07: explicit OPEN or CLOSE only, after a new 1.2s long hold.
+/* STITCH C06 + C07: explicit OPEN or CLOSE only.
  * Unknown/unselected target is refused with 0 writes and no wake. */
 bool pk_app_commit_port_editor(pk_app_t *app)
 {
