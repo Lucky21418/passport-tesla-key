@@ -11,8 +11,10 @@
  * in-page editor for sentry and charge port); brightness short-● opens its
  * in-page editor; factory reset requires a 500 ms long press
  * (setting_is_dangerous(PK_SETTING_RESET) + dot_hold_threshold_ms() ->
- * PK_MAIN_HOLD_MS); horn confirmation and charge port open/close require a
- * 1200 ms long press; double-● returns or cancels an editor.
+ * PK_MAIN_HOLD_MS); horn confirmation, and charge-port / sentry save on the
+ * confirm item, require a new 1200 ms long press. In those confirm/cancel
+ * editors, focus on cancel never sends; short-● on save never sends.
+ * double-● returns or cancels an editor.
  */
 
 static const pk_setting_id_t k_basic_settings[9] = {

@@ -23,17 +23,76 @@ static bool setting_is_dangerous(pk_setting_id_t key)
            key == PK_SETTING_RESET || key == PK_SETTING_HORN;
 }
 
+/* Charge port and sentry share one in-page confirm/cancel editor:
+ * field (index 0), save (1), cancel (2). Action follows focus. */
+static bool command_confirm_editor_open(const pk_app_t *app)
+{
+    return app && app->page == PK_PAGE_SETTINGS && app->edit_open &&
+           (app->edit_key == PK_SETTING_PORT || app->edit_key == PK_SETTING_SENTRY);
+}
+
+static bool confirm_editor_focus_save(const pk_app_t *app)
+{
+    return command_confirm_editor_open(app) && app->editor_index == 1;
+}
+
+static bool confirm_editor_focus_cancel(const pk_app_t *app)
+{
+    return command_confirm_editor_open(app) && app->editor_index == 2;
+}
+
 static pk_ms_t dot_hold_threshold_ms(const pk_app_t *app)
 {
     if (app && app->page == PK_PAGE_SETTINGS && !app->edit_open &&
         app->focus == PK_SETTING_HORN) {
         return PK_HORN_CONFIRM_HOLD_MS;
     }
-    if (app && app->page == PK_PAGE_SETTINGS && app->edit_open &&
-        app->edit_key == PK_SETTING_PORT) {
+    if (command_confirm_editor_open(app)) {
         return PK_HORN_CONFIRM_HOLD_MS;
     }
     return PK_MAIN_HOLD_MS;
+}
+
+static void confirm_editor_short(pk_app_t *app)
+{
+    if (confirm_editor_focus_cancel(app)) {
+        pk_app_cancel_editor(app);
+        return;
+    }
+    if (confirm_editor_focus_save(app)) {
+        pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        return;
+    }
+    /* Field: start/stop editing or move to Save. Never send. */
+    (void)pk_app_editor_select(app);
+}
+
+static void confirm_editor_long(pk_app_t *app)
+{
+    if (confirm_editor_focus_cancel(app)) {
+        pk_app_cancel_editor(app);
+        return;
+    }
+    if (!confirm_editor_focus_save(app)) {
+        pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        return;
+    }
+    if (app->edit_key == PK_SETTING_PORT) {
+        (void)pk_app_commit_port_editor(app);
+        return;
+    }
+    (void)pk_app_save_editor(app);
+}
+
+static void confirm_editor_aborted_hold(pk_app_t *app)
+{
+    /* Failed long press (>=500 ms, <1200 ms): never arm or send.
+     * Focus on cancel still only cancels. */
+    if (confirm_editor_focus_cancel(app)) {
+        pk_app_cancel_editor(app);
+        return;
+    }
+    pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
 }
 
 static void page_back(pk_app_t *app)
@@ -85,8 +144,8 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
         break;
     case PK_PAGE_SETTINGS:
         if (app->edit_open) {
-            if (app->edit_key == PK_SETTING_PORT) {
-                pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+            if (command_confirm_editor_open(app)) {
+                confirm_editor_short(app);
             } else {
                 (void)pk_app_editor_select(app);
             }
@@ -137,14 +196,8 @@ static void long_action(pk_app_t *app)
         }
         return;
     }
-    if (app->page == PK_PAGE_SETTINGS && app->edit_open &&
-        app->edit_key == PK_SETTING_PORT) {
-        (void)pk_app_commit_port_editor(app);
-        return;
-    }
-    if (app->page == PK_PAGE_SETTINGS && app->edit_open &&
-        app->edit_key == PK_SETTING_SENTRY) {
-        pk_app_cancel_editor(app);
+    if (command_confirm_editor_open(app)) {
+        confirm_editor_long(app);
         return;
     }
     if (app->page == PK_PAGE_SETTINGS && !app->edit_open &&
@@ -290,6 +343,10 @@ void pk_keys_dot_release(pk_app_t *app, pk_ms_t t)
         /* Aborted horn confirmation hold (>=500ms, <1200ms): never fall back to short-click arming. */
         app->horn_confirm_armed = false;
         pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        k->consumed = true;
+    } else if (!k->consumed && command_confirm_editor_open(app) &&
+               held >= PK_MAIN_HOLD_MS) {
+        confirm_editor_aborted_hold(app);
         k->consumed = true;
     } else if (!k->consumed) {
         k->deadline = t + PK_DOUBLE_MS;

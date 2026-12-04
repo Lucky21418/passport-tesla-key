@@ -3223,6 +3223,13 @@ static void setup_connected_main_for_keys(pk_app_t *app, pk_ble_adapter_t *ad,
     pk_btn_adapter_init(btn, app);
 }
 
+/* Command confirm/cancel editors execute only with focus on Save. */
+static void focus_editor_save(pk_app_t *app)
+{
+    app->editor_index = 1;
+    app->editing = false;
+}
+
 static void test_double_click_option_e_regressions(void)
 {
     pk_app_t app;
@@ -4388,27 +4395,34 @@ static void test_pro_charge_port_c06_and_item17(void)
     (void)pk_app_button_edge(&app, 4600u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 4680u, PK_KEY_DOT, PK_EDGE_RELEASE);
     pk_app_tick(&app, 4680u + PK_DOUBLE_MS + 10u);
-    expect(g_cap_writes == 0 && app.message == PK_MSG_HOLD_DANGER,
-           "port-c06: short DOT in editor refused with HOLD_DANGER and 0 writes");
+    expect(app.editor_index == 1 && !app.editing && g_cap_writes == 0,
+           "port-c06: short DOT on field moves focus to Save with 0 writes");
 
-    pk_app_tick(&app, 5100u);
-    (void)pk_app_button_edge(&app, 5100u, PK_KEY_DOT, PK_EDGE_PRESS);
-    app.grant.received = 6000u;
+    (void)pk_app_button_edge(&app, 5000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5080u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 5080u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 0 && app.message == PK_MSG_HOLD_DANGER,
+           "port-c06: short DOT on Save refused with HOLD_DANGER and 0 writes");
+
+    pk_app_tick(&app, 5500u);
+    (void)pk_app_button_edge(&app, 5500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    app.grant.received = 6400u;
     app.grant.until = 35000u;
-    pk_app_tick(&app, 5100u + 1200u);
-    (void)pk_app_button_edge(&app, 6350u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 5500u + 1200u);
+    (void)pk_app_button_edge(&app, 6750u, PK_KEY_DOT, PK_EDGE_RELEASE);
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_CHARGE_PORT_OPEN &&
-               app.edit_open && app.edit_key == PK_SETTING_PORT,
-           "port-c06: 1.2s hold after explicit OPEN sends single ChargePortOpen with default car_wash");
+               app.edit_open && app.edit_key == PK_SETTING_PORT && app.editor_index == 1,
+           "port-c06: 1.2s hold on Save after explicit OPEN sends single ChargePortOpen with default car_wash");
     (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
 
     /* Select CLOSE via DOWN -> 1.2s hold sends single CHARGE_PORT_CLOSE when port_open == YES. */
     app.caps.port_open = PK_CAP_YES;
     pk_app_tick(&app, 7000u);
     g_cap_writes = 0;
-    (void)pk_app_button_edge(&app, 7000u, PK_KEY_DOWN, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 7050u, PK_KEY_DOWN, PK_EDGE_RELEASE);
-    expect(app.draft.bool_enabled == PK_CAP_NO, "port-c06: arrow selects explicit CLOSE");
+    app.draft.bool_enabled = PK_CAP_NO;
+    focus_editor_save(&app);
+    expect(app.draft.bool_enabled == PK_CAP_NO && app.editor_index == 1,
+           "port-c06: explicit CLOSE is selected with focus on Save");
 
     (void)pk_app_button_edge(&app, 7200u, PK_KEY_DOT, PK_EDGE_PRESS);
     app.has_grant = true;
@@ -4508,6 +4522,7 @@ static void test_pro_charge_port_c06_and_item17(void)
     app.has_grant = false;
     pk_app_begin_editor(&app, PK_SETTING_PORT);
     app.draft.bool_enabled = PK_CAP_YES;
+    focus_editor_save(&app);
     g_cap_writes = 0;
 
     (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -4562,6 +4577,7 @@ static void test_pro_charge_port_c06_and_item17(void)
             app.caps.port_open = (dir == 0) ? PK_CAP_NO : PK_CAP_YES;
             pk_app_begin_editor(&app, PK_SETTING_PORT);
             app.draft.bool_enabled = (dir == 0) ? PK_CAP_YES : PK_CAP_NO;
+            focus_editor_save(&app);
             g_cap_writes = 0;
 
             (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -4724,6 +4740,7 @@ static void test_charge_port_close_applies_follow_up_status(void)
     app.focus = PK_SETTING_PORT;
     pk_app_begin_editor(&app, PK_SETTING_PORT);
     app.draft.bool_enabled = PK_CAP_YES;
+    focus_editor_save(&app);
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
     app.grant.received = 3000u;
@@ -4818,6 +4835,7 @@ static void test_charge_port_close_applies_follow_up_status(void)
     app.edit_open = true;
     app.edit_key = PK_SETTING_PORT;
     app.draft.bool_enabled = PK_CAP_NO;
+    focus_editor_save(&app);
     {
         pk_ms_t hold_t = app.now + 100u;
         (void)pk_app_button_edge(&app, hold_t, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -4911,6 +4929,7 @@ static void test_charge_port_close_applies_follow_up_status(void)
     app.edit_open = true;
     app.edit_key = PK_SETTING_PORT;
     app.draft.bool_enabled = PK_CAP_NO;
+    focus_editor_save(&app);
     {
         pk_ms_t hold_t = app.now + 100u;
         (void)pk_app_button_edge(&app, hold_t, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -5004,33 +5023,45 @@ static void test_pro_sentry_c07_and_d09(void)
     (void)pk_app_button_edge(&app, 3500u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 3580u, PK_KEY_DOT, PK_EDGE_RELEASE);
     pk_app_tick(&app, 3580u + PK_DOUBLE_MS + 10u);
-    expect(g_cap_writes == 0 && app.message == PK_MSG_EDITOR_RANGE && !app.has_pending,
-           "sentry-c07: unselected Save refused (never defaults to off)");
+    expect(g_cap_writes == 0 && app.message == PK_MSG_HOLD_DANGER && !app.has_pending,
+           "sentry-c07: short DOT on Save does not send (HOLD_DANGER, same contract as port)");
 
-    /* Long press cancels edit mode and discards draft with 0 writes. */
+    /* Unselected 1.2s hold on Save is refused and stays in the editor. */
     (void)pk_app_button_edge(&app, 4000u, PK_KEY_DOT, PK_EDGE_PRESS);
-    pk_app_tick(&app, 4000u + PK_MAIN_HOLD_MS);
-    (void)pk_app_button_edge(&app, 4550u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(!app.edit_open && app.focus == PK_SETTING_SENTRY && g_cap_writes == 0,
-           "sentry-c07: long DOT cancels edit mode and returns to SENTRY row");
+    pk_app_tick(&app, 4000u + 1200u);
+    (void)pk_app_button_edge(&app, 5250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.edit_open && app.editor_index == 1 && g_cap_writes == 0 &&
+               app.message == PK_MSG_EDITOR_RANGE && !app.has_pending,
+           "sentry-c07: unselected 1.2s hold on Save refused (never defaults to off)");
 
-    /* Re-open edit mode -> select ON (enabled=true) -> Save -> sends single SetSentryMode(true)
-     * in motion-unknown state without requiring Park, and keeps edit save focus. */
-    (void)pk_app_button_edge(&app, 4700u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 4780u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 4780u + PK_DOUBLE_MS + 10u);
-    (void)pk_app_button_edge(&app, 5200u, PK_KEY_DOWN, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 5250u, PK_KEY_DOWN, PK_EDGE_RELEASE);
-    expect(app.draft.bool_enabled == PK_CAP_YES, "sentry-c07: arrow selects explicit ON");
+    /* Focus on cancel: long DOT cancels edit mode and discards draft with 0 writes. */
+    app.editor_index = 2;
     (void)pk_app_button_edge(&app, 5400u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 5480u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 5480u + PK_DOUBLE_MS + 10u);
-    (void)pk_app_button_edge(&app, 5900u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 5980u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 5980u + PK_DOUBLE_MS + 10u);
+    pk_app_tick(&app, 5400u + 1200u);
+    (void)pk_app_button_edge(&app, 6650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(!app.edit_open && app.focus == PK_SETTING_SENTRY && g_cap_writes == 0,
+           "sentry-c07: long DOT on cancel exits edit mode and returns to SENTRY row");
+
+    /* Re-open edit mode -> select ON (enabled=true) -> focus Save -> 1.2s hold
+     * sends single SetSentryMode(true) in motion-unknown state without requiring
+     * Park, and keeps edit save focus. */
+    (void)pk_app_button_edge(&app, 6800u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 6880u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 6880u + PK_DOUBLE_MS + 10u);
+    (void)pk_app_button_edge(&app, 7300u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 7350u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.draft.bool_enabled == PK_CAP_YES, "sentry-c07: arrow selects explicit ON");
+    (void)pk_app_button_edge(&app, 7500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 7580u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 7580u + PK_DOUBLE_MS + 10u);
+    expect(app.editor_index == 1 && !app.editing && g_cap_writes == 0,
+           "sentry-c07: short DOT on field moves focus to Save with 0 writes");
+    (void)pk_app_button_edge(&app, 8000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 8000u + 1200u);
+    (void)pk_app_button_edge(&app, 9250u, PK_KEY_DOT, PK_EDGE_RELEASE);
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
                app.pending.bool_enabled == PK_CAP_YES && app.edit_open && app.editor_index == 1,
-           "sentry-c07: Save sends single SetSentryMode(true) without Park and keeps Save focus");
+           "sentry-c07: 1.2s hold on Save sends single SetSentryMode(true) without Park and keeps Save focus");
     (void)pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
     expect(app.status_silent && app.has_pending &&
                app.pending.kind == PK_PENDING_STATUS &&
@@ -5046,15 +5077,16 @@ static void test_pro_sentry_c07_and_d09(void)
      * Button times must be after the follow-up probe timeout (which advanced app.now). */
     g_cap_writes = 0;
     app.draft.bool_enabled = PK_CAP_NO;
+    focus_editor_save(&app);
     {
         pk_ms_t off_t = app.now + 100u;
         (void)pk_app_button_edge(&app, off_t, PK_KEY_DOT, PK_EDGE_PRESS);
-        (void)pk_app_button_edge(&app, off_t + 80u, PK_KEY_DOT, PK_EDGE_RELEASE);
-        pk_app_tick(&app, off_t + 80u + PK_DOUBLE_MS + 10u);
+        pk_app_tick(&app, off_t + 1200u);
+        (void)pk_app_button_edge(&app, off_t + 1250u, PK_KEY_DOT, PK_EDGE_RELEASE);
     }
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_SET_SENTRY &&
                app.pending.bool_enabled == PK_CAP_NO,
-           "sentry-c07: Save sends single SetSentryMode(false)");
+           "sentry-c07: 1.2s hold on Save sends single SetSentryMode(false)");
     pk_app_tick(&app, app.pending.deadline + 10u);
     expect(!app.has_pending && g_cap_writes == 1 && app.message == PK_MSG_CMD_TIMEOUT,
            "sentry-c07: timeout stays unconfirmed with 0 auto-retries");
@@ -5406,6 +5438,134 @@ static void test_sentry_confirms_from_official_authenticated_state(void)
            "sentry-confirm: timeout does not reissue SET_SENTRY or invent state");
 }
 
+
+static void test_confirm_cancel_focus_and_hold_contract(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    unsigned kind;
+    const pk_setting_id_t keys[2] = { PK_SETTING_PORT, PK_SETTING_SENTRY };
+    const pk_action_t sent[2] = { PK_ACTION_CHARGE_PORT_OPEN, PK_ACTION_SET_SENTRY };
+
+    for (kind = 0; kind < 2u; kind++) {
+        pk_setting_id_t key = keys[kind];
+        pk_action_t want = sent[kind];
+        const char *label = (key == PK_SETTING_PORT) ? "port" : "sentry";
+        char msg[160];
+
+        setup_connected_main_for_keys(&app, &ad, &btn);
+        app.vcsec_status_valid = true;
+        app.vcsec_asleep = false;
+        app.page = PK_PAGE_SETTINGS;
+        app.focus = key;
+        if (key == PK_SETTING_PORT) {
+            app.caps.cable_connected = PK_CAP_NO;
+            app.caps.port_open = PK_CAP_NO;
+            grant_parked_for_keys(&app);
+        } else {
+            app.has_grant = false;
+        }
+
+        /* Entering the editor, including continuing to hold the entry press, must not send. */
+        g_cap_writes = 0;
+        (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, 2080u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        pk_app_tick(&app, 2080u + PK_DOUBLE_MS + 10u);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s short DOT on the row opens the editor with 0 writes", label);
+        expect(app.edit_open && app.edit_key == key && g_cap_writes == 0 && !app.has_pending, msg);
+
+        pk_app_cancel_editor(&app);
+        app.focus = key;
+        g_cap_writes = 0;
+        (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
+        pk_app_tick(&app, 2500u + 2000u);
+        (void)pk_app_button_edge(&app, 4550u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s the press that enters the editor never sends, even if held 2s",
+                 label);
+        expect(g_cap_writes == 0 && !app.has_pending, msg);
+        if (app.edit_open) {
+            pk_app_cancel_editor(&app);
+        }
+
+        pk_app_begin_editor(&app, key);
+        app.draft.bool_enabled = PK_CAP_YES;
+
+        /* Focus on the field: 1.2s hold does not send. */
+        app.editor_index = 0;
+        app.editing = true;
+        g_cap_writes = 0;
+        (void)pk_app_button_edge(&app, 5000u, PK_KEY_DOT, PK_EDGE_PRESS);
+        pk_app_tick(&app, 5000u + 1200u);
+        (void)pk_app_button_edge(&app, 6250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s 1.2s hold on the field does not send", label);
+        expect(g_cap_writes == 0 && !app.has_pending && app.edit_open, msg);
+
+        /* Focus on cancel: short and long both exit and never send. */
+        app.editor_index = 2;
+        app.editing = false;
+        (void)pk_app_button_edge(&app, 6400u, PK_KEY_DOT, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, 6480u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        pk_app_tick(&app, 6480u + PK_DOUBLE_MS + 10u);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s short DOT on cancel exits and does not send", label);
+        expect(!app.edit_open && g_cap_writes == 0 && !app.has_pending, msg);
+
+        pk_app_begin_editor(&app, key);
+        app.draft.bool_enabled = PK_CAP_YES;
+        app.editor_index = 2;
+        app.editing = false;
+        (void)pk_app_button_edge(&app, 7000u, PK_KEY_DOT, PK_EDGE_PRESS);
+        pk_app_tick(&app, 7000u + 1200u);
+        (void)pk_app_button_edge(&app, 8250u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s 1.2s hold on cancel exits and does not send", label);
+        expect(!app.edit_open && g_cap_writes == 0 && !app.has_pending, msg);
+
+        /* Failed long press on Save (>=500 ms, <1200 ms) must not send. */
+        pk_app_begin_editor(&app, key);
+        app.draft.bool_enabled = PK_CAP_YES;
+        focus_editor_save(&app);
+        if (key == PK_SETTING_PORT) {
+            grant_parked_for_keys(&app);
+        }
+        g_cap_writes = 0;
+        (void)pk_app_button_edge(&app, 8400u, PK_KEY_DOT, PK_EDGE_PRESS);
+        pk_app_tick(&app, 8400u + 800u);
+        (void)pk_app_button_edge(&app, 9200u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s failed 800ms hold on Save does not send", label);
+        expect(g_cap_writes == 0 && !app.has_pending && app.edit_open &&
+                   app.editor_index == 1 && app.message == PK_MSG_HOLD_DANGER, msg);
+
+        /* Short on Save does not send; a new 1.2s hold on Save sends once. */
+        (void)pk_app_button_edge(&app, 9400u, PK_KEY_DOT, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, 9480u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        pk_app_tick(&app, 9480u + PK_DOUBLE_MS + 10u);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s short DOT on Save does not send", label);
+        expect(g_cap_writes == 0 && !app.has_pending && app.edit_open &&
+                   app.message == PK_MSG_HOLD_DANGER, msg);
+
+        if (key == PK_SETTING_PORT) {
+            grant_parked_for_keys(&app);
+            app.grant.received = 10600u;
+            app.grant.until = 40000u;
+        }
+        g_cap_writes = 0;
+        (void)pk_app_button_edge(&app, 9900u, PK_KEY_DOT, PK_EDGE_PRESS);
+        pk_app_tick(&app, 9900u + 1200u);
+        (void)pk_app_button_edge(&app, 11150u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        snprintf(msg, sizeof(msg),
+                 "confirm-gest:%s 1.2s hold on Save sends exactly once", label);
+        expect(g_cap_writes == 1 && g_cap_frame.action == want && app.edit_open &&
+                   app.editor_index == 1, msg);
+    }
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -5471,6 +5631,7 @@ int main(void)
     test_charge_port_close_applies_follow_up_status();
     test_sentry_confirms_from_official_authenticated_state();
     test_pro_sentry_c07_and_d09();
+    test_confirm_cancel_focus_and_hold_contract();
     test_pro_low_severity_ui_and_horn_guards();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
