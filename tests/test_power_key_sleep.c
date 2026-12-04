@@ -80,7 +80,7 @@ static void setup(pk_app_t *app, pk_ble_adapter_t *ad)
     g_disconnects = 0;
 }
 
-static void test_short_press_screens_off_no_deep_sleep(void)
+static void test_short_press_screens_off_allows_deep_sleep(void)
 {
     pk_app_t app;
     pk_ble_adapter_t ad;
@@ -94,8 +94,8 @@ static void test_short_press_screens_off_no_deep_sleep(void)
            "short: power release accepted");
     expect(!app.awake, "short: release enters screen-off");
     expect(!app.user_deep_sleep_request, "short: does not request deep sleep");
-    expect(!pk_app_should_deep_sleep(&app),
-           "short: comfort screen-off does not deep sleep");
+    expect(pk_app_should_deep_sleep(&app),
+           "short: comfort screen-off may deep sleep without user flag");
     expect(g_writes == 0, "short: no vehicle command");
     expect(g_disconnects == 0, "short: no BLE disconnect");
     expect(app.connected, "short: link stays up after screen-off");
@@ -114,7 +114,7 @@ static void test_long_press_user_deep_sleep_no_shutdown(void)
     expect(!app.awake, "long: enters screen-off for deep sleep");
     expect(app.user_deep_sleep_request, "long: sets user deep-sleep request");
     expect(pk_app_should_deep_sleep(&app),
-           "long: comfort may deep sleep on explicit user request");
+           "long: comfort still deep sleeps on explicit user request");
     expect(g_writes == 0, "long: no vehicle command");
     expect(g_disconnects == 0, "long: no BLE disconnect");
     /* Release after long commit must not re-wake or clear the request. */
@@ -250,7 +250,7 @@ static void test_active_screen_off_preserves_drive_ble(void)
            "drive: protected link survives long press");
 }
 
-static void test_auto_screen_off_policy_unchanged(void)
+static void test_auto_screen_off_both_profiles_may_deep_sleep(void)
 {
     pk_app_t app;
     pk_ble_adapter_t ad;
@@ -262,8 +262,8 @@ static void test_auto_screen_off_policy_unchanged(void)
     expect(!app.awake, "auto: 30 s idle still screens off");
     expect(!app.user_deep_sleep_request,
            "auto: experience-first auto path does not set user request");
-    expect(!pk_app_should_deep_sleep(&app),
-           "auto: comfort still stays out of deep sleep after auto screen-off");
+    expect(pk_app_should_deep_sleep(&app),
+           "auto: comfort may deep sleep after auto screen-off");
 
     app.awake = true;
     app.last_activity = 5000;
@@ -382,13 +382,13 @@ static void test_power_edge_api_still_reaches_sm(void)
 
 int main(void)
 {
-    test_short_press_screens_off_no_deep_sleep();
+    test_short_press_screens_off_allows_deep_sleep();
     test_long_press_user_deep_sleep_no_shutdown();
     test_first_cycle_after_screen_off_only_wakes();
     test_after_power_wake_next_short_screens_off();
     test_after_power_wake_next_long_deep_sleep();
     test_active_screen_off_preserves_drive_ble();
-    test_auto_screen_off_policy_unchanged();
+    test_auto_screen_off_both_profiles_may_deep_sleep();
     test_status_down_alias_via_adapter();
     test_status_down_direct_edge_short_and_wake();
     test_power_edge_api_still_reaches_sm();
