@@ -235,10 +235,17 @@ typedef struct pk_app {
     bool power_wake_cycle;
     bool power_alias_down; /* STATUS ▼ is feeding the power state machine */
     /* Set only by an awake long-press of the power key (or STATUS ▼
-     * alias). Short press and the 30 s auto screen-off path do not set
-     * this flag; both profiles may deep-sleep after screen-off via the
-     * role policy when no veto applies. */
+     * alias) that reaches PK_POWER_SLEEP_HOLD_MS but not yet shutdown.
+     * Short press and the 30 s auto screen-off path do not set this
+     * flag; both profiles may deep-sleep after screen-off via the role
+     * policy when no veto applies. Cleared when a hold upgrades to
+     * shutdown or when powering on from soft-off. */
     bool user_deep_sleep_request;
+    /* Soft-off latch from a PK_POWER_OFF_HOLD_MS hold on the logical
+     * power path. Distinct from screen-off / deep-sleep: short press
+     * must not restore UI; hold PK_POWER_ON_HOLD_MS powers on. Does
+     * not cut the hardware supply rail (left key remains unobservable). */
+    bool powered_off;
 
     bool battery_known;
     int battery_percent;   /* only if battery_known; never display unknown as 0% */

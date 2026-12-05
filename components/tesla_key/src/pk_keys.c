@@ -527,19 +527,26 @@ void pk_power_press(pk_app_t *app, pk_ms_t t)
         return;
     }
     app->last_activity = t;
-    /* Logical power key (STATUS ▼ fallback on this board): short =
-     * screen-off (same as 30 s auto), long (PK_POWER_SLEEP_HOLD_MS) =
-     * user deep sleep. PK_POWER_OFF_HOLD_MS shutdown remains unwired.
-     * The first complete cycle that wakes the device is wake-only; once
-     * that cycle ends (release), the next power gesture may screen-off
-     * or sleep. A power press that has not yet been released still arms
-     * consume_as_wake_only so an intervening function key stays wake-only.
+    /* Logical power key (STATUS ▼ fallback on this board):
+     * short = screen-off (same as 30 s auto);
+     * hold to PK_POWER_SLEEP_HOLD_MS = user deep sleep;
+     * hold to PK_POWER_OFF_HOLD_MS = soft-off (M12 shutdown).
+     * After soft-off, short press stays off; hold PK_POWER_ON_HOLD_MS
+     * powers on and cannot re-shutdown on the same hold.
+     * The first complete cycle that wakes from screen-off/sleep is
+     * wake-only (C11), even if held to 2 s.
      */
     if (app->power_down) {
         return;
     }
     app->power_down = true;
     app->power_at = t;
+    if (app->powered_off) {
+        /* Soft-off: do not restore UI on press edge. */
+        app->power_wake_cycle = false;
+        app->power_consumed = false;
+        return;
+    }
     if (!app->awake || app->consume_as_wake_only) {
         app->awake = true;
         app->user_deep_sleep_request = false;
@@ -564,15 +571,23 @@ void pk_power_release(pk_app_t *app, pk_ms_t t)
     if (!app->power_down) {
         return;
     }
+    if (app->powered_off) {
+        /* Short press while soft-off: stay off. If power_consumed, the
+         * hold already powered on; just clear tracking without re-sleep. */
+        app->power_down = false;
+        app->power_wake_cycle = false;
+        app->power_alias_down = false;
+        return;
+    }
     if (!app->power_consumed && !app->power_wake_cycle && app->awake) {
         /* Short press while the screen is on: same screen-off as the
-         * 30 s idle timeout. Does not request deep sleep. */
+         * 30 s idle timeout. Does not request deep sleep or shutdown. */
         pk_app_sleep(app);
         app->power_consumed = true;
     }
     /* Ending the wake-only power cycle clears the latch so the next
-     * power gesture (short screen-off / long deep sleep) can run. Do not
-     * require a later ▲/●/▼ cycle before power works again. */
+     * power gesture (short screen-off / long deep sleep / 2 s shutdown)
+     * can run. Do not require a later ▲/●/▼ cycle before power works. */
     if (app->power_wake_cycle) {
         app->consume_as_wake_only = false;
     }
@@ -583,17 +598,55 @@ void pk_power_release(pk_app_t *app, pk_ms_t t)
 
 void pk_power_tick(pk_app_t *app, pk_ms_t t)
 {
+    pk_ms_t held;
+
     if (!app || !app->power_down || app->power_consumed ||
-        app->power_wake_cycle || !app->awake) {
+        app->power_wake_cycle) {
         return;
     }
-    if ((t - app->power_at) < (pk_ms_t)PK_POWER_SLEEP_HOLD_MS) {
+    held = t - app->power_at;
+
+    if (app->powered_off) {
+        /* Power-on hold. Consume at ON threshold so a continued hold
+         * cannot immediately take the shutdown edge before power-on. */
+        if (held < (pk_ms_t)PK_POWER_ON_HOLD_MS) {
+            return;
+        }
+        app->powered_off = false;
+        app->user_deep_sleep_request = false;
+        app->awake = true;
+        app->power_consumed = true;
+        if (app->hal.backlight && app->hal.backlight->set_awake) {
+            (void)app->hal.backlight->set_awake(app->hal.backlight_ctx, true);
+        }
         return;
     }
-    /* Long press while the screen is on: user-initiated deep sleep.
-     * Still subject to pk_power_should_deep_sleep vetoes (drive link,
-     * desktop, AP, VIN, pending work). Not shutdown. */
-    app->user_deep_sleep_request = true;
-    pk_app_sleep(app);
-    app->power_consumed = true;
+
+    /* FROM_ON (or sleep-latched mid-hold): allow upgrade while !awake. */
+    if (!app->awake && !app->user_deep_sleep_request) {
+        return;
+    }
+
+    if (held >= (pk_ms_t)PK_POWER_OFF_HOLD_MS) {
+        /* Upgrade to soft-off. Distinguishable from deep sleep. */
+        app->powered_off = true;
+        app->user_deep_sleep_request = false;
+        if (app->awake) {
+            pk_app_sleep(app);
+        }
+        app->power_consumed = true;
+        return;
+    }
+
+    if (held >= (pk_ms_t)PK_POWER_SLEEP_HOLD_MS) {
+        /* User-initiated deep sleep. Still subject to
+         * pk_power_should_deep_sleep vetoes. Do not set power_consumed
+         * yet so continuing the hold can upgrade to shutdown. */
+        if (!app->user_deep_sleep_request) {
+            app->user_deep_sleep_request = true;
+            if (app->awake) {
+                pk_app_sleep(app);
+            }
+        }
+    }
 }

@@ -9,8 +9,8 @@
  * First complete key cycle after the screen is off only wakes, regardless
  * of hold length or which key (including a function key after a power wake).
  * While the screen is on, a short power-key press enters the same screen-off
- * as the 30 s idle timeout; a long press (PK_POWER_SLEEP_HOLD_MS) requests
- * user deep sleep without wiring M12 shutdown (PK_POWER_OFF_HOLD_MS).
+ * as the 30 s idle timeout; a hold to PK_POWER_SLEEP_HOLD_MS requests user
+ * deep sleep; continuing to PK_POWER_OFF_HOLD_MS upgrades to soft-off (M12).
  * Both power profiles may deep sleep after screen-off when no veto applies
  * (体验优先 included; already-stored comfort devices are covered). Profile
  * differences remain in reconnect budgets. Both keep a protected driving
