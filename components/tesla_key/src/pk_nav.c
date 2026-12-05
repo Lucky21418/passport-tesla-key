@@ -9,9 +9,10 @@
  * wait/result ● only exits local wait; a page return must not let the
  * original press continue as a home-screen command.
  *
- * List: ▲ cycles up; ▼ on a stored car → delete confirm (default cancel);
- * ▼ on another row cycles down; short-● selects / enters VIN / status /
- * settings; long-● home.
+ * List: ▲ cycles up; short ▼ cycles down (including stored cars → status /
+ * settings); long ▼ on a stored car → delete confirm (default cancel) when
+ * management allows; short-● selects / enters VIN / status / settings;
+ * long-● home.
  *
  * Visual contract (for a later renderer, not implemented here):
  * Chinese ≥ 12 px, top 22 / bottom 36, exact 240×320, no touch, no blur /
@@ -73,13 +74,6 @@ void pk_app_list_arrow(pk_app_t *app, pk_key_id_t key)
         idx = 0;
         focus = items[0];
     }
-    if (key == PK_KEY_DOWN && focus >= 0 && pk_store_slot_used(&app->store, focus)) {
-        app->delete_target = focus;
-        app->delete_focus = 0; /* default cancel */
-        pk_arbiter_invalidate(&app->keys);
-        app->page = PK_PAGE_DELETE_CONFIRM;
-        return;
-    }
     if (key == PK_KEY_UP) {
         idx = (idx == 0) ? n - 1 : idx - 1;
     } else {
@@ -123,4 +117,22 @@ bool pk_app_select_list_focus(pk_app_t *app)
         return pk_app_navigate(app, PK_PAGE_SETTINGS);
     }
     return false;
+}
+
+bool pk_app_list_begin_delete(pk_app_t *app)
+{
+    int focus;
+    if (!app || app->page != PK_PAGE_CARS) {
+        return false;
+    }
+    focus = app->car_focus;
+    if (focus < 0 || !pk_store_slot_used(&app->store, focus)) {
+        return false;
+    }
+    if (!pk_app_management_allowed(app, PK_MGMT_DELETE, focus == app->vehicle, NULL)) {
+        return false;
+    }
+    app->delete_target = focus;
+    app->delete_focus = 0; /* default cancel */
+    return pk_app_navigate(app, PK_PAGE_DELETE_CONFIRM);
 }

@@ -228,7 +228,7 @@ static footer_spec_t footer_for_page(const pk_app_t *app)
         if (app->car_focus >= 0 && pk_store_slot_used(&app->store, app->car_focus)) {
             bool can_del = pk_app_management_allowed(app, PK_MGMT_DELETE,
                                                      app->car_focus == app->vehicle, NULL);
-            down = can_del ? "▼ 删除" : "▼ 受保护";
+            down = can_del ? "长▼ 删除" : "▼ 受保护";
         }
         return (footer_spec_t){ "▲ 上循环", "● 选定", down, "双击● 返回", COL_WHITE };
     }

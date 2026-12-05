@@ -3985,6 +3985,116 @@ static void test_vcsec_omitted_closure_and_sleep_defaults(void)
            "item13: omitted vehicleSleepStatus never marks vehicle asleep");
 }
 
+
+static void test_vehicle_list_delete_gesture(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    int focus_after_car;
+    const char *VIN_B = "5YJS0000000000000";
+
+    /* 1. Short ▼ on a stored car moves focus down; never opens delete. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    expect(pk_app_navigate(&app, PK_PAGE_CARS) && app.page == PK_PAGE_CARS,
+           "list-del-1: open CARS");
+    expect(app.car_focus == app.vehicle && app.vehicle >= 0,
+           "list-del-1: focus starts on the stored current car");
+    (void)pk_app_button_edge(&app, 1200u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1260u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && app.car_focus != app.vehicle,
+           "list-del-1: short ▼ stays on CARS and leaves the stored car");
+    expect(app.page != PK_PAGE_DELETE_CONFIRM,
+           "list-del-1: short ▼ does not open delete confirm");
+    focus_after_car = app.car_focus;
+
+    /* 2. Keep walking short ▼ to STATUS then SETTINGS (no ▲ detour). */
+    while (app.car_focus != PK_LIST_STATUS && app.page == PK_PAGE_CARS) {
+        pk_ms_t t = app.now + 200u;
+        app.now = t;
+        (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+        if (app.car_focus == focus_after_car && app.page == PK_PAGE_CARS) {
+            break; /* safety: avoid infinite loop if focus stuck */
+        }
+        focus_after_car = app.car_focus;
+    }
+    expect(app.page == PK_PAGE_CARS && app.car_focus == PK_LIST_STATUS,
+           "list-del-2: short ▼ reaches STATUS under the stored car");
+    (void)pk_app_button_edge(&app, 2200u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2250u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && app.car_focus == PK_LIST_SETTINGS,
+           "list-del-2: short ▼ reaches SETTINGS after STATUS");
+
+    /* Short ▲ only moves up; never opens delete. */
+    (void)pk_app_button_edge(&app, 2400u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2450u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && app.car_focus == PK_LIST_STATUS,
+           "list-del-2: short ▲ moves up without opening delete");
+
+    /* 3. Long ▼ on a stored car opens delete confirm; default cancel;
+     *    the entering gesture does not delete the vehicle. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    expect(pk_store_add_verified(&app.store, VIN_B, PK_STORE_CRASH_NONE),
+           "list-del-3: add second car");
+    expect(pk_app_navigate(&app, PK_PAGE_CARS) && app.page == PK_PAGE_CARS,
+           "list-del-3: reopen CARS");
+    /* Focus a non-current stored car so delete is clearly local-record only. */
+    {
+        int other = pk_store_find_vin(&app.store, VIN_B);
+        expect(other >= 0 && other != app.vehicle, "list-del-3: other slot ready");
+        app.car_focus = other;
+    }
+    expect(pk_store_count(&app.store) == 2, "list-del-3: two cars before long ▼");
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    pk_app_tick(&app, 3000u + PK_MAIN_HOLD_MS + 10u);
+    expect(app.page == PK_PAGE_DELETE_CONFIRM && app.delete_focus == 0 &&
+               app.delete_target == pk_store_find_vin(&app.store, VIN_B),
+           "list-del-3: long ▼ opens delete confirm on cancel by default");
+    (void)pk_app_button_edge(&app, 3600u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_DELETE_CONFIRM && app.delete_focus == 0 &&
+               pk_store_count(&app.store) == 2,
+           "list-del-3: releasing the entering ▼ does not delete or confirm");
+    /* Short ● on cancel must leave without deleting. */
+    (void)pk_app_button_edge(&app, 3700u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3760u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3760u + PK_DOUBLE_MS + 10u);
+    expect(pk_store_count(&app.store) == 2,
+           "list-del-3: short ● on cancel does not delete");
+
+    /* 4. Gate closed (busy): long ▼ does not open delete confirm. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    expect(pk_app_navigate(&app, PK_PAGE_CARS), "list-del-4: open CARS");
+    app.car_focus = app.vehicle;
+    app.busy = true;
+    expect(!pk_app_management_allowed(&app, PK_MGMT_DELETE, true, NULL),
+           "list-del-4: busy blocks delete management");
+    (void)pk_app_button_edge(&app, 4000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    pk_app_tick(&app, 4000u + PK_MAIN_HOLD_MS + 20u);
+    (void)pk_app_button_edge(&app, 4600u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && pk_store_count(&app.store) == 1,
+           "list-del-4: long ▼ while busy stays on CARS and does not delete");
+    /* With gate closed, short ▼ still navigates (immediate path). */
+    app.busy = true;
+    app.car_focus = app.vehicle;
+    (void)pk_app_button_edge(&app, 4800u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4850u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && app.car_focus != app.vehicle,
+           "list-del-4: short ▼ still moves focus when delete is gated");
+
+    /* Known motion while already on CARS: long ▼ must not enter delete. */
+    app.busy = false;
+    app.car_focus = app.vehicle;
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 60000u;
+    (void)pk_app_button_edge(&app, 5000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    pk_app_tick(&app, 5000u + PK_MAIN_HOLD_MS + 20u);
+    (void)pk_app_button_edge(&app, 5600u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && app.page != PK_PAGE_DELETE_CONFIRM,
+           "list-del-4: long ▼ during known motion does not open delete confirm");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4041,6 +4151,7 @@ int main(void)
     test_vcsec_measured_2026_lock_state_default();
     test_disconnect_preserves_confirmed_lock_state();
     test_vcsec_omitted_closure_and_sleep_defaults();
+    test_vehicle_list_delete_gesture();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

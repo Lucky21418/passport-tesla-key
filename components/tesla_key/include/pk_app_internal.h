@@ -85,6 +85,7 @@ bool pk_app_confirm_reset(pk_app_t *app, bool confirmed);
 
 int pk_app_list_items(const pk_app_t *app, int *out, int max);
 void pk_app_list_arrow(pk_app_t *app, pk_key_id_t key);
+bool pk_app_list_begin_delete(pk_app_t *app);
 bool pk_app_select_list_focus(pk_app_t *app);
 bool pk_app_select_vehicle(pk_app_t *app, int vehicle);
 bool pk_app_enter_vin(pk_app_t *app);

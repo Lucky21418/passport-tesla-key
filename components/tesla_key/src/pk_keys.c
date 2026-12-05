@@ -322,7 +322,17 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
         } else if (app->page == PK_PAGE_SETTINGS) {
             pk_app_settings_arrow(app, key == PK_KEY_UP ? -1 : 1);
         } else if (app->page == PK_PAGE_CARS) {
-            pk_app_list_arrow(app, key);
+            /* Short ▼ on a deletable stored car is deferred to release so
+             * long ▼ can open delete confirm without stealing down-nav. */
+            if (key == PK_KEY_DOWN &&
+                app->car_focus >= 0 &&
+                pk_store_slot_used(&app->store, app->car_focus) &&
+                pk_app_management_allowed(app, PK_MGMT_DELETE,
+                                          app->car_focus == app->vehicle, NULL)) {
+                app->side.consumed = false;
+            } else {
+                pk_app_list_arrow(app, key);
+            }
         } else if (app->page == PK_PAGE_DELETE_CONFIRM) {
             app->delete_focus = app->delete_focus ? 0 : 1;
         } else if (app->page == PK_PAGE_RESET_CONFIRM) {
@@ -379,7 +389,12 @@ void pk_side_release(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
     app->last_activity = t;
 
     if (!app->side.consumed) {
-        pk_app_set_msg(app, PK_MSG_CANCELLED);
+        if (app->page == PK_PAGE_CARS && key == PK_KEY_DOWN) {
+            /* Short ▼ on a stored car: move focus down only. */
+            pk_app_list_arrow(app, key);
+        } else {
+            pk_app_set_msg(app, PK_MSG_CANCELLED);
+        }
     }
     /* Once sent, a release cannot withdraw the command. */
     app->side.active = false;
@@ -402,6 +417,13 @@ void pk_side_tick(pk_app_t *app, pk_ms_t t)
             t - app->side.at >= 450u) {
             pk_app_settings_arrow(app, app->side.key == PK_KEY_UP ? -1 : 1);
             app->side.at = t - 270u;
+        }
+        return;
+    }
+    if (app->page == PK_PAGE_CARS && app->side.key == PK_KEY_DOWN) {
+        if (t - app->side.at >= PK_MAIN_HOLD_MS) {
+            app->side.consumed = true;
+            (void)pk_app_list_begin_delete(app);
         }
         return;
     }
