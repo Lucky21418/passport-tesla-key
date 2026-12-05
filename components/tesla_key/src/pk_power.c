@@ -8,11 +8,17 @@
  *
  * First complete key cycle after the screen is off only wakes, regardless
  * of hold length or which key (including a function key after a power wake).
- * Both power profiles keep a protected driving BLE link. Low battery
- * suppresses the hotspot, decorative refresh, and extra scans, keeps LOCK
- * capability and a readable drive screen, and may deep sleep after screen-off
- * unless a protected keepalive is live. Unknown battery is "—", never "0%".
- * No percentage safety floor is invented without a measured CW2017 profile.
+ * While the screen is on, a short power-key press enters the same screen-off
+ * as the 30 s idle timeout; a long press (PK_POWER_SLEEP_HOLD_MS) requests
+ * user deep sleep without wiring M12 shutdown (PK_POWER_OFF_HOLD_MS).
+ * Both power profiles may deep sleep after screen-off when no veto applies
+ * (体验优先 included; already-stored comfort devices are covered). Profile
+ * differences remain in reconnect budgets. Both keep a protected driving
+ * BLE link. Low battery suppresses the hotspot, decorative refresh, and
+ * extra scans, keeps LOCK capability and a readable drive screen, and may
+ * deep sleep after screen-off unless a protected keepalive is live.
+ * Unknown battery is "—", never "0%". No percentage safety floor is invented
+ * without a measured CW2017 profile.
  *
  * Auto-reconnect runs one unexpected-drop round, or a user-started manual
  * round. Comfort: up to 3 × 3 s scans, gaps 2 / 5 s, total ≤ 20 s.
@@ -92,11 +98,9 @@ pk_power_role_t pk_power_role(const pk_app_t *app)
     if (app->awake) {
         return PK_POWER_ROLE_ACTIVE;
     }
-    if (app->power == PK_POWER_COMFORT) {
-        /* Comfort keeps the MCU responsive with the screen off; the link may
-         * be down, but this profile intentionally avoids deep sleep. */
-        return PK_POWER_ROLE_CONNECTED_IDLE;
-    }
+    /* Screen-off under either profile selects pocket deep-sleep permission.
+     * 体验优先 and 续航优先 stay distinct via reconnect budgets only;
+     * CONNECTED_IDLE remains in the policy/sim table for budgeting. */
     return PK_POWER_ROLE_POCKET;
 }
 
@@ -162,9 +166,10 @@ bool pk_power_should_deep_sleep(const pk_app_t *app)
         app->lock_alert_active) {
         return false;
     }
-    /* Explicit power-key long press may deep sleep even under comfort
-     * (体验优先), which otherwise stays out of deep sleep after screen-off.
-     * Automatic 30 s screen-off does not set this flag. */
+    /* Explicit power-key long press sets this flag. Automatic 30 s
+     * screen-off and short press do not. With comfort now allowed to
+     * deep-sleep after screen-off via role policy, this remains the
+     * dedicated user-request path (and still subject to vetoes above). */
     if (app->user_deep_sleep_request) {
         return true;
     }

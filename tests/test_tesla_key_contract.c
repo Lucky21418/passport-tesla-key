@@ -538,7 +538,8 @@ static void test_deep_sleep_and_down_shortcut(void)
     /* 1. Deep sleep gating */
     app.power = PK_POWER_COMFORT;
     app.awake = false;
-    expect(!pk_app_should_deep_sleep(&app), "comfort mode never deep sleeps");
+    expect(pk_app_should_deep_sleep(&app),
+           "comfort screen-off allows deep sleep");
 
     app.power = PK_POWER_ENDURANCE;
     app.awake = true;
@@ -553,6 +554,26 @@ static void test_deep_sleep_and_down_shortcut(void)
     app.ap = true;
     expect(!pk_app_should_deep_sleep(&app), "active AP vetoes deep sleep");
     app.ap = false;
+
+    app.page = PK_PAGE_VIN;
+    expect(!pk_app_should_deep_sleep(&app), "VIN page vetoes deep sleep");
+    app.page = PK_PAGE_MAIN;
+
+    app.page = PK_PAGE_PAIR;
+    expect(!pk_app_should_deep_sleep(&app), "PAIR page vetoes deep sleep");
+    app.page = PK_PAGE_MAIN;
+
+    app.pair_radio_held = true;
+    expect(!pk_app_should_deep_sleep(&app), "pair radio held vetoes deep sleep");
+    app.pair_radio_held = false;
+
+    app.has_pending = true;
+    expect(!pk_app_should_deep_sleep(&app), "in-flight work vetoes deep sleep");
+    app.has_pending = false;
+
+    app.lock_alert_active = true;
+    expect(!pk_app_should_deep_sleep(&app), "lock alert vetoes deep sleep");
+    app.lock_alert_active = false;
 
     app.reconnect.active = true;
     expect(!pk_app_should_deep_sleep(&app), "active reconnect vetoes deep sleep");
@@ -589,10 +610,10 @@ static void test_power_role_arbiter(void)
     expect(!pk_power_should_deep_sleep(&app), "power: active never sleeps");
 
     app.awake = false;
-    expect(pk_power_role(&app) == PK_POWER_ROLE_CONNECTED_IDLE,
-           "power: comfort screen-off is CONNECTED_IDLE");
-    expect(!pk_power_should_deep_sleep(&app),
-           "power: connected idle keeps the MCU awake in comfort");
+    expect(pk_power_role(&app) == PK_POWER_ROLE_POCKET,
+           "power: comfort screen-off is POCKET");
+    expect(pk_power_should_deep_sleep(&app),
+           "power: comfort screen-off may deep sleep");
 
     app.power = PK_POWER_ENDURANCE;
     expect(pk_power_role(&app) == PK_POWER_ROLE_POCKET,
@@ -640,7 +661,7 @@ static void test_power_role_arbiter(void)
     expect(pk_power_backlight_percent(&app) == PK_BRIGHTNESS_MIN,
            "power: low battery min backlight");
     expect(pk_power_should_deep_sleep(&app),
-           "power: low battery overrides comfort sleep veto");
+           "power: low battery screen-off may deep sleep");
     app.desktop = true;
     expect(!pk_power_should_deep_sleep(&app),
            "power: desktop still vetoes sleep under low battery");

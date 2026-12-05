@@ -233,9 +233,10 @@ typedef struct pk_app {
     bool power_consumed;
     bool power_wake_cycle;
     bool power_alias_down; /* STATUS ▼ is feeding the power state machine */
-    /* Set only by an awake long-press of the power key. Lets comfort
-     * (体验优先) enter deep sleep for this user request without changing
-     * the automatic experience-first policy after 30 s screen-off. */
+    /* Set only by an awake long-press of the power key (or STATUS ▼
+     * alias). Short press and the 30 s auto screen-off path do not set
+     * this flag; both profiles may deep-sleep after screen-off via the
+     * role policy when no veto applies. */
     bool user_deep_sleep_request;
 
     bool battery_known;
