@@ -239,6 +239,12 @@ void pk_keys_dot_press(pk_app_t *app, pk_ms_t t)
     if (!app) {
         return;
     }
+    /* Soft-off blocks ● entirely: not a wake, not discovery, not power-on.
+     * Only the logical power path (PK_KEY_POWER / STATUS ▼) can clear
+     * powered_off after PK_POWER_ON_HOLD_MS. */
+    if (app->powered_off) {
+        return;
+    }
     k = &app->keys;
     if (k->down) {
         return;
@@ -360,10 +366,15 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
     app->last_activity = t;
     /* STATUS ▼ aliases power even when waking from screen-off so the
      * first cycle is the power wake-only path (C11) and release clears
-     * the power latch. */
+     * the power latch. Soft-off also uses this alias for power-on hold. */
     if (app->page == PK_PAGE_STATUS && key == PK_KEY_DOWN) {
         app->power_alias_down = true;
         pk_power_press(app, t);
+        return false;
+    }
+    /* Soft-off: ▲ / non-STATUS ▼ must not restore UI. Power-on remains
+     * only via the logical power path above (or PK_KEY_POWER). */
+    if (app->powered_off) {
         return false;
     }
     if (!app->awake || app->consume_as_wake_only) {

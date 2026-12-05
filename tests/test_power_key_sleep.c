@@ -82,6 +82,40 @@ static void setup(pk_app_t *app, pk_ble_adapter_t *ad)
     g_disconnects = 0;
 }
 
+
+static void soft_off_via_power(pk_app_t *app, pk_ms_t t0)
+{
+    expect(pk_app_button_edge(app, t0, PK_KEY_POWER, PK_EDGE_PRESS) == PK_OK,
+           "helper: power press");
+    expect(pk_app_tick(app, t0 + PK_POWER_OFF_HOLD_MS) == PK_OK,
+           "helper: tick 2 s");
+    expect(pk_app_button_edge(app, t0 + PK_POWER_OFF_HOLD_MS + 20,
+                              PK_KEY_POWER, PK_EDGE_RELEASE) == PK_OK,
+           "helper: power release");
+    expect(app->powered_off && !app->awake, "helper: soft-off latched");
+}
+
+static void expect_still_soft_off(pk_app_t *app, const char *tag)
+{
+    expect(app->powered_off && !app->awake, tag);
+    expect(g_writes == 0, "still-off: no vehicle command");
+}
+
+static void feed_adapter_key(pk_btn_adapter_t *btn, pk_ms_t *t_io, int key_mv)
+{
+    pk_ms_t t = *t_io;
+    expect(pk_btn_adapter_feed_mv(btn, t, 2898, true) == PK_OK,
+           "adapter: idle before key");
+    t += 10;
+    for (; t <= *t_io + 10 + (pk_ms_t)PK_BSP_BTN_CONFIRM_MS + 10; t += 10) {
+        expect(pk_btn_adapter_feed_mv(btn, t, key_mv, true) == PK_OK,
+               "adapter: hold key mv");
+    }
+    expect(pk_btn_adapter_feed_mv(btn, t, 2898, true) == PK_OK,
+           "adapter: release to idle");
+    *t_io = t + 10;
+}
+
 static void test_short_press_screens_off_allows_deep_sleep(void)
 {
     pk_app_t app;
@@ -539,6 +573,179 @@ static void test_power_edge_api_still_reaches_sm(void)
     expect(!app.awake, "power_edge: short screens off");
 }
 
+
+static void test_soft_off_dot_and_up_short_stay_off(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_ms_t t;
+    pk_page_t page;
+
+    setup(&app, &ad);
+    soft_off_via_power(&app, 1000);
+    page = app.page;
+
+    t = 3200;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "dot-short: press");
+    expect(pk_app_button_edge(&app, t + 100, PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "dot-short: release");
+    expect_still_soft_off(&app, "dot-short: stays soft-off");
+    expect(app.page == page, "dot-short: page unchanged");
+
+    t = 3500;
+    expect(pk_app_button_edge(&app, t, PK_KEY_UP, PK_EDGE_PRESS) == PK_OK,
+           "up-short: press");
+    expect(pk_app_button_edge(&app, t + 100, PK_KEY_UP, PK_EDGE_RELEASE) == PK_OK,
+           "up-short: release");
+    expect_still_soft_off(&app, "up-short: stays soft-off");
+    expect(app.page == page, "up-short: page unchanged");
+
+    /* Non-STATUS ▼ must also stay off (STATUS ▼ is the power alias). */
+    expect(app.page != PK_PAGE_STATUS, "down-short: not on STATUS");
+    t = 3800;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS) == PK_OK,
+           "down-short: press");
+    expect(pk_app_button_edge(&app, t + 100, PK_KEY_DOWN, PK_EDGE_RELEASE) == PK_OK,
+           "down-short: release");
+    expect_still_soft_off(&app, "down-short: stays soft-off");
+    expect(app.page == page, "down-short: page unchanged");
+}
+
+static void test_soft_off_dot_and_up_hold_do_not_power_on(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_ms_t t;
+
+    setup(&app, &ad);
+    soft_off_via_power(&app, 1000);
+
+    t = 4000;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "dot-hold: press");
+    expect(pk_app_tick(&app, t + PK_POWER_ON_HOLD_MS) == PK_OK,
+           "dot-hold: tick 0.5 s");
+    expect_still_soft_off(&app, "dot-hold: 0.5 s does not power on");
+    expect(pk_app_tick(&app, t + PK_POWER_OFF_HOLD_MS) == PK_OK,
+           "dot-hold: tick 2 s");
+    expect_still_soft_off(&app, "dot-hold: 2 s does not power on");
+    expect(pk_app_button_edge(&app, t + PK_POWER_OFF_HOLD_MS + 50,
+                              PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "dot-hold: release");
+    expect_still_soft_off(&app, "dot-hold: still soft-off after release");
+
+    t = 7000;
+    expect(pk_app_button_edge(&app, t, PK_KEY_UP, PK_EDGE_PRESS) == PK_OK,
+           "up-hold: press");
+    expect(pk_app_tick(&app, t + PK_POWER_ON_HOLD_MS) == PK_OK,
+           "up-hold: tick 0.5 s");
+    expect_still_soft_off(&app, "up-hold: 0.5 s does not power on");
+    expect(pk_app_tick(&app, t + PK_POWER_OFF_HOLD_MS) == PK_OK,
+           "up-hold: tick 2 s");
+    expect_still_soft_off(&app, "up-hold: 2 s does not power on");
+    expect(pk_app_button_edge(&app, t + PK_POWER_OFF_HOLD_MS + 50,
+                              PK_KEY_UP, PK_EDGE_RELEASE) == PK_OK,
+           "up-hold: release");
+    expect_still_soft_off(&app, "up-hold: still soft-off after release");
+}
+
+static void test_soft_off_adapter_dot_and_up_stay_off(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ble;
+    pk_btn_adapter_t btn;
+    pk_ms_t t = 5000;
+    pk_page_t page;
+
+    setup(&app, &ble);
+    soft_off_via_power(&app, 1000);
+    page = app.page;
+    pk_btn_adapter_init(&btn, &app);
+
+    /* Established ladder voltages: ● ~303 mV, ▲ ~4 mV, idle 2898 mV. */
+    feed_adapter_key(&btn, &t, 303);
+    expect_still_soft_off(&app, "adapter-dot: stays soft-off");
+    expect(app.page == page, "adapter-dot: page unchanged");
+
+    feed_adapter_key(&btn, &t, 4);
+    expect_still_soft_off(&app, "adapter-up: stays soft-off");
+    expect(app.page == page, "adapter-up: page unchanged");
+}
+
+static void test_soft_off_drive_and_vin_function_keys_stay_off(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_ms_t t;
+
+    /* Driving: deep sleep vetoed, MCU keeps running — soft-off must still
+     * refuse ● / ▲ wakes. */
+    setup(&app, &ad);
+    app.moving = true;
+    soft_off_via_power(&app, 1000);
+    expect(app.moving && app.powered_off && !app.awake,
+           "drive: soft-off while moving");
+    t = 3500;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "drive-dot: press");
+    expect(pk_app_button_edge(&app, t + 80, PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "drive-dot: release");
+    expect_still_soft_off(&app, "drive-dot: stays soft-off");
+    expect(g_disconnects == 0, "drive-dot: no polite disconnect");
+    t = 3700;
+    expect(pk_app_button_edge(&app, t, PK_KEY_UP, PK_EDGE_PRESS) == PK_OK,
+           "drive-up: press");
+    expect(pk_app_button_edge(&app, t + 80, PK_KEY_UP, PK_EDGE_RELEASE) == PK_OK,
+           "drive-up: release");
+    expect_still_soft_off(&app, "drive-up: stays soft-off");
+    expect(g_disconnects == 0, "drive-up: no polite disconnect");
+
+    /* VIN page: soft-off must not leave VIN; ● / ▲ must not brighten. */
+    setup(&app, &ad);
+    app.page = PK_PAGE_VIN;
+    soft_off_via_power(&app, 1000);
+    expect(app.page == PK_PAGE_VIN && app.powered_off && !app.awake,
+           "vin: soft-off keeps VIN");
+    t = 3500;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "vin-dot: press");
+    expect(pk_app_button_edge(&app, t + 80, PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "vin-dot: release");
+    expect_still_soft_off(&app, "vin-dot: stays soft-off");
+    expect(app.page == PK_PAGE_VIN, "vin-dot: still VIN");
+    t = 3700;
+    expect(pk_app_button_edge(&app, t, PK_KEY_UP, PK_EDGE_PRESS) == PK_OK,
+           "vin-up: press");
+    expect(pk_app_button_edge(&app, t + 80, PK_KEY_UP, PK_EDGE_RELEASE) == PK_OK,
+           "vin-up: release");
+    expect_still_soft_off(&app, "vin-up: stays soft-off");
+    expect(app.page == PK_PAGE_VIN, "vin-up: still VIN");
+}
+
+static void test_soft_off_double_dot_does_not_wake(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_ms_t t;
+    pk_page_t page;
+
+    setup(&app, &ad);
+    soft_off_via_power(&app, 1000);
+    page = app.page;
+    t = 4000;
+    expect(pk_app_button_edge(&app, t, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "dbl: first press");
+    expect(pk_app_button_edge(&app, t + 50, PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "dbl: first release");
+    expect(pk_app_button_edge(&app, t + 100, PK_KEY_DOT, PK_EDGE_PRESS) == PK_OK,
+           "dbl: second press");
+    expect(pk_app_button_edge(&app, t + 150, PK_KEY_DOT, PK_EDGE_RELEASE) == PK_OK,
+           "dbl: second release");
+    expect_still_soft_off(&app, "dbl: discovery path does not wake");
+    expect(app.page == page, "dbl: page unchanged");
+}
+
 int main(void)
 {
     test_short_press_screens_off_allows_deep_sleep();
@@ -556,6 +763,11 @@ int main(void)
     test_after_shutdown_short_stays_off_hold_powers_on();
     test_shutdown_while_driving_no_command_no_polite_disconnect();
     test_power_edge_api_still_reaches_sm();
+    test_soft_off_dot_and_up_short_stay_off();
+    test_soft_off_dot_and_up_hold_do_not_power_on();
+    test_soft_off_adapter_dot_and_up_stay_off();
+    test_soft_off_drive_and_vin_function_keys_stay_off();
+    test_soft_off_double_dot_does_not_wake();
 
     if (g_fail) {
         fprintf(stderr, "test_power_key_sleep: %d failure(s)\n", g_fail);
