@@ -37,6 +37,7 @@ void pk_side_release(pk_app_t *app, pk_key_id_t key, pk_ms_t t);
 void pk_side_tick(pk_app_t *app, pk_ms_t t);
 void pk_power_press(pk_app_t *app, pk_ms_t t);
 void pk_power_release(pk_app_t *app, pk_ms_t t);
+void pk_power_tick(pk_app_t *app, pk_ms_t t);
 
 void pk_app_expire_state(pk_app_t *app, pk_ms_t t);
 void pk_app_sleep(pk_app_t *app);

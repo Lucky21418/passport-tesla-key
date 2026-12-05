@@ -242,6 +242,7 @@ static void after_edge_timers(pk_app_t *app, pk_ms_t now)
     pk_ms_t screen_budget = pk_power_screen_timeout(app);
     pk_keys_tick(app, now);
     pk_side_tick(app, now);
+    pk_power_tick(app, now);
     if (app->awake && !app->lock_alert_active &&
         pk_time_elapsed(now, app->last_activity, screen_budget)) {
         pk_app_sleep(app);
