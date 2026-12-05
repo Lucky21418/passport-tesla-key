@@ -48,7 +48,7 @@
 
 /* Power-button product initials. 待真机校准. */
 #define PK_POWER_ON_HOLD_MS          500u
-#define PK_POWER_OFF_HOLD_MS         2000u /* M12 shutdown hold; still unwired */
+#define PK_POWER_OFF_HOLD_MS         2000u /* M12 shutdown hold on logical power path */
 /* Awake long-press of the logical power key → user deep sleep. Product path
  * must not reuse PK_POWER_OFF_HOLD_MS (shutdown). */
 #define PK_POWER_SLEEP_HOLD_MS       500u
