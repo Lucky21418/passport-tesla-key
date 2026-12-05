@@ -1445,7 +1445,7 @@ int main(void)
               "N15", "consecutive requests with resp_counter==0 both accepted via per-req_id rx_window");
     }
 
-    /* N16: a VehicleStatus that omits vehicleLockState must not become UNLOCKED. */
+    /* N16: a complete VehicleStatus that omits vehicleLockState is proto3 UNLOCKED. */
     {
         uint8_t plain[64], wire[256];
         uint8_t req_id[17];
@@ -1486,9 +1486,8 @@ int main(void)
         inject_rx_wire(wire, wlen);
         shown_unlocked = g_app.vcsec_status_valid &&
                          g_app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED;
-        check(g_app.vcsec_status_valid && g_app.vcsec_lock_state == PK_LOCK_READ_LOCKED &&
-              g_app.vcsec_asleep && !shown_unlocked,
-              "N16", "omitted vehicleLockState keeps the confirmed lock");
+        check(shown_unlocked && g_app.vcsec_asleep,
+              "N16", "complete omitted field 2 updates confirmed lock to UNLOCKED");
 
         g_app.vcsec_status_valid = false;
         g_app.vcsec_lock_state = PK_LOCK_READ_UNKNOWN;
@@ -1500,9 +1499,8 @@ int main(void)
         inject_rx_wire(wire, wlen);
         shown_unlocked = g_app.vcsec_status_valid &&
                          g_app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED;
-        check(!g_app.vcsec_status_valid && g_app.vcsec_asleep && !shown_unlocked &&
-              g_app.vcsec_lock_state != PK_LOCK_READ_UNLOCKED,
-              "N16", "omitted vehicleLockState does not become UNLOCKED");
+        check(shown_unlocked && g_app.vcsec_asleep,
+              "N16", "complete omitted field 2 becomes a usable UNLOCKED state");
 
         wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
                                    s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,

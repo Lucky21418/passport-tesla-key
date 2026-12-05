@@ -338,16 +338,16 @@ static bool pb_skip_value(const uint8_t *buf, size_t end, size_t *off, unsigned 
     }
 }
 
-/* proto3 omits VehicleLockState_E when it is the default UNLOCKED(0), and
- * nanopb then decodes the missing field as 0. Presence is the tag inside
- * VehicleStatus, not the decoded value. Field 2 inside closureStatuses is
- * a door, not the lock. */
-static bool vcsec_lock_field_present(const uint8_t *buf, size_t len)
+/* Collect VehicleStatus field numbers present on the wire (bits 1..31).
+ * proto3 omits default-zero enums, so a missing vehicleLockState tag is not
+ * visible here. Field 2 inside closureStatuses is a door, not the lock. */
+static uint32_t vcsec_vs_fields_present(const uint8_t *buf, size_t len)
 {
+    uint32_t mask = 0u;
     size_t off = 0;
 
     if (!buf) {
-        return false;
+        return 0u;
     }
     while (off < len) {
         uint64_t key = 0;
@@ -355,7 +355,7 @@ static bool vcsec_lock_field_present(const uint8_t *buf, size_t len)
         unsigned wire;
 
         if (!pb_take_varint(buf, len, &off, &key)) {
-            return false;
+            return mask;
         }
         field = (unsigned)(key >> 3);
         wire = (unsigned)(key & 7u);
@@ -365,7 +365,7 @@ static bool vcsec_lock_field_present(const uint8_t *buf, size_t len)
             size_t sub_end;
 
             if (!pb_take_varint(buf, len, &off, &n) || n > (uint64_t)(len - off)) {
-                return false;
+                return mask;
             }
             sub = off;
             sub_end = off + (size_t)n;
@@ -376,24 +376,41 @@ static bool vcsec_lock_field_present(const uint8_t *buf, size_t len)
                 unsigned sw;
 
                 if (!pb_take_varint(buf, sub_end, &sub, &sk)) {
-                    return false;
+                    return mask;
                 }
                 sf = (unsigned)(sk >> 3);
                 sw = (unsigned)(sk & 7u);
-                if (sf == VCSEC_VehicleStatus_vehicleLockState_tag) {
-                    return true;
+                if (sf > 0u && sf < 32u) {
+                    mask |= (1u << sf);
                 }
                 if (!pb_skip_value(buf, sub_end, &sub, sw)) {
-                    return false;
+                    return mask;
                 }
             }
             continue;
         }
         if (!pb_skip_value(buf, len, &off, wire)) {
-            return false;
+            return mask;
         }
     }
-    return false;
+    return mask;
+}
+
+static bool vcsec_lock_field_present(const uint8_t *buf, size_t len)
+{
+    return (vcsec_vs_fields_present(buf, len) &
+            (1u << VCSEC_VehicleStatus_vehicleLockState_tag)) != 0u;
+}
+
+static bool vcsec_complete_status_observation(const uint8_t *buf, size_t len)
+{
+    uint32_t mask = vcsec_vs_fields_present(buf, len);
+
+    /* A complete VehicleStatus observation already carries officially
+     * modeled sleep or presence. Closures-only or empty VehicleStatus is
+     * not enough to treat a missing field 2 as the proto3 default. */
+    return (mask & (1u << VCSEC_VehicleStatus_vehicleSleepStatus_tag)) != 0u ||
+           (mask & (1u << VCSEC_VehicleStatus_userPresence_tag)) != 0u;
 }
 
 static uint32_t vcsec_closure_fields_present(const uint8_t *buf, size_t len)
@@ -496,10 +513,19 @@ bool pk_proto_parse_vcsec_response(const uint8_t *buf, size_t len, pk_proto_vcse
         out->has_vehicle_status = true;
         /* closureStatuses is a submessage with nanopb has_closureStatuses.
          * vehicleLockState is a proto3 enum: absent decodes as UNLOCKED(0).
-         * Only a tag on the wire is a lock observation. */
+         * An explicit field-2 tag is always a lock observation (including 0).
+         * When field 2 is omitted, a complete VehicleStatus that already
+         * carries sleep or presence still expresses that proto3 default.
+         * Do not invent a lock state from non-VehicleStatus, empty, or
+         * closures-only payloads. Unmodeled fields 7/8 are ignored until
+         * Tesla publishes a definition; they are not used as lock state. */
         if (vcsec_lock_field_present(buf, len)) {
             out->has_lock_state = true;
             out->lock_state = map_vcsec_lock(vs->vehicleLockState);
+        } else if (vcsec_complete_status_observation(buf, len)) {
+            out->has_lock_state = true;
+            out->lock_state = map_vcsec_lock(
+                VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED);
         } else {
             out->has_lock_state = false;
             out->lock_state = PK_LOCK_READ_UNKNOWN;

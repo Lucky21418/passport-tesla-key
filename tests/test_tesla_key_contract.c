@@ -366,7 +366,7 @@ static void test_protocol_crypto_and_wire(void)
                omitted_resp.lock_state == PK_LOCK_READ_UNKNOWN &&
                omitted_resp.has_closure_statuses &&
                omitted_resp.closures[PK_CLOSURE_FRONT_LEFT] == PK_CLOSURE_OPEN,
-               "omitted vehicleLockState is not decoded as UNLOCKED");
+               "closures-only omitted vehicleLockState is not decoded as UNLOCKED");
         expect(pk_proto_parse_vcsec_response(nested_door, sizeof(nested_door), &omitted_resp) &&
                omitted_resp.has_vehicle_status && !omitted_resp.has_lock_state &&
                omitted_resp.lock_state != PK_LOCK_READ_UNLOCKED &&
@@ -378,10 +378,10 @@ static void test_protocol_crypto_and_wire(void)
                omitted_resp.closures[PK_CLOSURE_FRONT_LEFT] == PK_CLOSURE_OPEN,
                "explicit vehicleLockState 0 is UNLOCKED");
         expect(pk_proto_parse_vcsec_response(asleep_only, sizeof(asleep_only), &omitted_resp) &&
-               omitted_resp.has_vehicle_status && !omitted_resp.has_lock_state &&
-               omitted_resp.lock_state == PK_LOCK_READ_UNKNOWN &&
+               omitted_resp.has_vehicle_status && omitted_resp.has_lock_state &&
+               omitted_resp.lock_state == PK_LOCK_READ_UNLOCKED &&
                omitted_resp.sleep_status == 2,
-               "asleep status without vehicleLockState is not unlocked");
+               "asleep VehicleStatus with omitted field 2 is proto3 UNLOCKED");
     }
     {
         /* CarServer.Response { actionStatus(1) { result(1)=OK(0) },
@@ -3640,8 +3640,9 @@ static void test_command_observation_decoupling(void)
                "decouple: missing-field VehicleStatus preserves known lock state");
     }
 
-    /* 8. Local verify timeout, a failed follow-up GET_STATUS, and an omitted
-     * vehicleLockState keep a confirmed lock. Explicit zero still means unlocked. */
+    /* 8. Local verify timeout, a failed follow-up GET_STATUS, and an unknown
+     * lock packet keep a confirmed lock. A complete VehicleStatus that omits
+     * field 2 is proto3 UNLOCKED. Explicit zero still means unlocked. */
     {
         const uint8_t omitted[] = { 0x0A, 0x02, 0x18, 0x02 };
         const uint8_t explicit_zero[] = { 0x0A, 0x02, 0x10, 0x00 };
@@ -3699,26 +3700,26 @@ static void test_command_observation_decoupling(void)
         setup_connected_main_for_keys(&app, &ad, &btn);
         pk_app_vcsec_status(&app, false, PK_LOCK_READ_LOCKED);
         expect(pk_proto_parse_vcsec_response(omitted, sizeof(omitted), &parsed) &&
-               !parsed.has_lock_state && parsed.lock_state == PK_LOCK_READ_UNKNOWN,
-               "decouple: omitted enum parses as no lock field");
+               parsed.has_lock_state && parsed.lock_state == PK_LOCK_READ_UNLOCKED &&
+               parsed.sleep_status == 2,
+               "decouple: complete status with omitted field 2 parses as UNLOCKED");
         pk_app_vcsec_status(&app, parsed.sleep_status == 2, parsed.lock_state);
         shown_unlocked = app.vcsec_status_valid &&
                          app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED;
-        expect(app.vcsec_status_valid && app.vcsec_lock_state == PK_LOCK_READ_LOCKED &&
-               app.vcsec_asleep && !shown_unlocked &&
-               pk_app_primary(&app) == PK_ACTION_UNLOCK,
-               "decouple: omitted vehicleLockState does not display unlocked");
+        expect(shown_unlocked && app.vcsec_asleep &&
+               pk_app_primary(&app) == PK_ACTION_LOCK,
+               "decouple: complete omitted field 2 updates a confirmed lock to UNLOCKED");
 
         pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNKNOWN);
         app.vcsec_status_valid = false;
         app.vcsec_lock_state = PK_LOCK_READ_UNKNOWN;
+        app.vcsec_asleep = false;
         pk_app_vcsec_status(&app, parsed.sleep_status == 2, parsed.lock_state);
         shown_unlocked = app.vcsec_status_valid &&
                          app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED;
-        expect(!app.vcsec_status_valid && app.vcsec_asleep && !shown_unlocked &&
-               app.vcsec_lock_state == PK_LOCK_READ_UNKNOWN &&
-               pk_app_primary(&app) == PK_ACTION_VCSEC_GET_STATUS_ONCE,
-               "decouple: omitted vehicleLockState does not create an unlocked state");
+        expect(shown_unlocked && app.vcsec_asleep &&
+               pk_app_primary(&app) == PK_ACTION_LOCK,
+               "decouple: complete omitted field 2 creates a usable UNLOCKED state");
 
         expect(pk_proto_parse_vcsec_response(explicit_zero, sizeof(explicit_zero), &parsed) &&
                parsed.has_lock_state && parsed.lock_state == PK_LOCK_READ_UNLOCKED,
@@ -3729,6 +3730,169 @@ static void test_command_observation_decoupling(void)
         expect(shown_unlocked && pk_app_primary(&app) == PK_ACTION_LOCK,
                "decouple: explicit vehicleLockState 0 is a real unlocked observation");
     }
+}
+
+static void grant_parked_for_keys(pk_app_t *app)
+{
+    pk_qualify_sample_t s;
+
+    expect(pk_app_request_qualification(app, false, false),
+           "measured-lock: start qualification");
+    memset(&s, 0, sizeof(s));
+    s.request_id = app->pending.id;
+    s.scope = app->pending.scope;
+    s.shift = PK_SHIFT_P;
+    s.speed_present = true;
+    s.speed = 0;
+    s.sample_present = true;
+    s.sample = app->now;
+    s.clock_verified = true;
+    s.adapter_verified = true;
+    expect(pk_app_qualification_result(app, &s) && pk_app_parked(app),
+           "measured-lock: qualified parked (P, speed 0)");
+}
+
+static void test_vcsec_measured_2026_lock_state_default(void)
+{
+    /* 2026 captured, already-authenticated GET_STATUS payloads.
+     * Official vcsec.proto still places vehicleLockState at field 2 with
+     * proto3 default UNLOCKED(0). These frames omit field 2 but already
+     * carry sleep/presence, so the default is a usable lock observation.
+     * Unmodeled VehicleStatus fields 7 and 8 are present and ignored. */
+    static const uint8_t base_20[] = {
+        0x0a, 0x12, 0x0a, 0x02, 0x28, 0x01, 0x18, 0x01,
+        0x20, 0x02, 0x38, 0x01, 0x42, 0x06, 0x08, 0x02, 0x10, 0x01, 0x18, 0x01
+    };
+    static const uint8_t base_16[] = {
+        0x0a, 0x0e, 0x18, 0x01, 0x20, 0x02, 0x38, 0x01,
+        0x42, 0x06, 0x08, 0x02, 0x10, 0x01, 0x18, 0x01
+    };
+    static const uint8_t pro_20[] = {
+        0x0a, 0x12, 0x0a, 0x02, 0x38, 0x01, 0x18, 0x01,
+        0x20, 0x02, 0x38, 0x01, 0x42, 0x06, 0x08, 0x02, 0x10, 0x01, 0x18, 0x01
+    };
+    static const uint8_t explicit_locked[] = {
+        0x0a, 0x06, 0x10, 0x01, 0x18, 0x01, 0x20, 0x02
+    };
+    static const uint8_t explicit_unlocked[] = {
+        0x0a, 0x06, 0x10, 0x00, 0x18, 0x01, 0x20, 0x02
+    };
+    static const uint8_t command_status_ok[] = {
+        0x22, 0x02, 0x08, 0x00
+    };
+    static const uint8_t empty_status[] = {
+        0x0a, 0x00
+    };
+    static const uint8_t unknown_fields_only[] = {
+        0x0a, 0x0a, 0x38, 0x01, 0x42, 0x06, 0x08, 0x02, 0x10, 0x01, 0x18, 0x01
+    };
+    static const uint8_t presence_only[] = {
+        0x0a, 0x02, 0x20, 0x02
+    };
+    pk_proto_vcsec_resp_t vr;
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    const uint8_t *measured[3];
+    const char *measured_name[3];
+    size_t measured_len[3];
+    size_t i;
+
+    measured[0] = base_20;
+    measured[1] = base_16;
+    measured[2] = pro_20;
+    measured_len[0] = sizeof(base_20);
+    measured_len[1] = sizeof(base_16);
+    measured_len[2] = sizeof(pro_20);
+    measured_name[0] = "base 20-byte";
+    measured_name[1] = "base 16-byte";
+    measured_name[2] = "pro 20-byte";
+
+    for (i = 0; i < 3; i++) {
+        char msg[128];
+
+        memset(&vr, 0, sizeof(vr));
+        snprintf(msg, sizeof(msg), "measured %s parses as VehicleStatus", measured_name[i]);
+        expect(pk_proto_parse_vcsec_response(measured[i], measured_len[i], &vr), msg);
+        snprintf(msg, sizeof(msg), "measured %s has usable UNLOCKED lock state", measured_name[i]);
+        expect(vr.has_vehicle_status && vr.has_lock_state &&
+               vr.lock_state == PK_LOCK_READ_UNLOCKED &&
+               vr.sleep_status == 1, msg);
+    }
+
+    expect(pk_proto_parse_vcsec_response(base_20, sizeof(base_20), &vr) &&
+           vr.has_closure_statuses &&
+           vr.closures[PK_CLOSURE_REAR] == PK_CLOSURE_OPEN &&
+           vr.charge_port == PK_CLOSURE_UNKNOWN &&
+           vr.closures[PK_CLOSURE_FRONT_LEFT] == PK_CLOSURE_UNKNOWN,
+           "measured base 20-byte keeps rearTrunk OPEN");
+    expect(pk_proto_parse_vcsec_response(base_16, sizeof(base_16), &vr) &&
+           !vr.has_closure_statuses &&
+           vr.sleep_status == 1 &&
+           vr.has_lock_state && vr.lock_state == PK_LOCK_READ_UNLOCKED,
+           "measured base 16-byte has no closures and stays UNLOCKED");
+    expect(pk_proto_parse_vcsec_response(pro_20, sizeof(pro_20), &vr) &&
+           vr.has_closure_statuses &&
+           vr.charge_port == PK_CLOSURE_OPEN &&
+           vr.closures[PK_CLOSURE_REAR] == PK_CLOSURE_UNKNOWN,
+           "measured pro 20-byte keeps chargePort OPEN");
+
+    expect(pk_proto_parse_vcsec_response(explicit_locked, sizeof(explicit_locked), &vr) &&
+           vr.has_lock_state && vr.lock_state == PK_LOCK_READ_LOCKED &&
+           vr.sleep_status == 1,
+           "control: explicit field 2 LOCKED stays LOCKED");
+    expect(pk_proto_parse_vcsec_response(explicit_unlocked, sizeof(explicit_unlocked), &vr) &&
+           vr.has_lock_state && vr.lock_state == PK_LOCK_READ_UNLOCKED &&
+           vr.sleep_status == 1,
+           "control: explicit field 2 UNLOCKED(0) stays UNLOCKED");
+    expect(pk_proto_parse_vcsec_response(command_status_ok, sizeof(command_status_ok), &vr) &&
+           !vr.has_vehicle_status && !vr.has_lock_state &&
+           vr.lock_state == PK_LOCK_READ_UNKNOWN &&
+           vr.has_command_status,
+           "control: non-VehicleStatus commandStatus does not invent lock state");
+    expect(pk_proto_parse_vcsec_response(empty_status, sizeof(empty_status), &vr) &&
+           vr.has_vehicle_status && !vr.has_lock_state &&
+           vr.lock_state == PK_LOCK_READ_UNKNOWN,
+           "control: empty VehicleStatus does not invent UNLOCKED");
+    expect(pk_proto_parse_vcsec_response(unknown_fields_only, sizeof(unknown_fields_only), &vr) &&
+           vr.has_vehicle_status && !vr.has_lock_state &&
+           vr.lock_state == PK_LOCK_READ_UNKNOWN,
+           "control: unmodeled fields 7/8 alone do not invent lock state");
+    expect(pk_proto_parse_vcsec_response(presence_only, sizeof(presence_only), &vr) &&
+           vr.has_vehicle_status && vr.has_lock_state &&
+           vr.lock_state == PK_LOCK_READ_UNLOCKED &&
+           vr.sleep_status == 0,
+           "control: presence-only complete observation defaults to UNLOCKED");
+
+    /* Connected + qualified park + known UNLOCKED lock must select LOCK,
+     * not another GET_STATUS_ONCE. */
+    for (i = 0; i < 3; i++) {
+        char msg[128];
+
+        setup_connected_main_for_keys(&app, &ad, &btn);
+        grant_parked_for_keys(&app);
+        expect(pk_proto_parse_vcsec_response(measured[i], measured_len[i], &vr),
+               "measured frame parses before primary-action check");
+        pk_app_vcsec_status(&app, vr.sleep_status == 2, vr.lock_state);
+        snprintf(msg, sizeof(msg),
+                 "measured %s sets vcsec_status_valid UNLOCKED", measured_name[i]);
+        expect(app.connected && pk_app_parked(&app) &&
+               app.vcsec_status_valid && !app.vcsec_asleep &&
+               app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED, msg);
+        snprintf(msg, sizeof(msg),
+                 "measured %s primary action is LOCK, not GET_STATUS_ONCE",
+                 measured_name[i]);
+        expect(pk_app_primary(&app) == PK_ACTION_LOCK, msg);
+    }
+
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    grant_parked_for_keys(&app);
+    expect(pk_proto_parse_vcsec_response(explicit_locked, sizeof(explicit_locked), &vr) &&
+           vr.lock_state == PK_LOCK_READ_LOCKED, "explicit LOCKED control parses");
+    pk_app_vcsec_status(&app, vr.sleep_status == 2, vr.lock_state);
+    expect(app.vcsec_status_valid && app.vcsec_lock_state == PK_LOCK_READ_LOCKED &&
+           pk_app_primary(&app) == PK_ACTION_UNLOCK,
+           "control: explicit LOCKED primary action is UNLOCK");
 }
 
 static void test_disconnect_preserves_confirmed_lock_state(void)
@@ -3874,6 +4038,7 @@ int main(void)
     test_double_click_option_e_regressions();
     test_deep_sleep_wake_guard_ring_replay();
     test_command_observation_decoupling();
+    test_vcsec_measured_2026_lock_state_default();
     test_disconnect_preserves_confirmed_lock_state();
     test_vcsec_omitted_closure_and_sleep_defaults();
     if (g_fail) {
