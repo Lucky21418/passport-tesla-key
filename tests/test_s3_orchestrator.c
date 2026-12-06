@@ -1084,12 +1084,150 @@ static void test_auth_lifecycle_cleanup(void)
            "lifecycle: disconnect leaves no dangling auth_until timer");
 }
 
+static void test_verify_off_command_gate(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_intent_t intent;
+    pk_closure_t closures[PK_CLOSURE_COUNT];
+    int writes_before;
+    pk_id_t verify_id;
+
+    for (size_t i = 0; i < PK_CLOSURE_COUNT; ++i) {
+        closures[i] = PK_CLOSURE_CLOSED;
+    }
+
+    boot(&app, &ad);
+    grant_park(&app);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    app.now += 10u;
+
+    /* 1. Command send window rejects re-press (PK_MSG_BUSY_NO_QUEUE). */
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(pk_app_commit(&app, &intent, app.now) &&
+               app.busy && app.has_pending &&
+               app.pending.kind == PK_PENDING_COMMAND &&
+               app.pending.action == PK_ACTION_LOCK,
+           "s3_verify_off_gate_lock_cmd_busy");
+    writes_before = g_writes;
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(!pk_app_commit(&app, &intent, app.now + 20u) &&
+               g_writes == writes_before &&
+               app.message == PK_MSG_BUSY_NO_QUEUE &&
+               app.pending.action == PK_ACTION_LOCK,
+           "s3_verify_off_gate_cmd_window_rejects");
+
+    /* 2. Entering LOCK_VERIFY leaves app->busy == false; re-issuing LOCK cancels
+     *    V1 and serially sends LOCK C2 after re-running safety gates. */
+    pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+    expect(app.has_pending && app.pending.kind == PK_PENDING_LOCK_VERIFY && !app.busy,
+           "s3_verify_off_gate_lock_verify_not_busy");
+    verify_id = app.pending.id;
+    writes_before = g_writes;
+
+    app.now += 100u;
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(pk_app_commit(&app, &intent, app.now) &&
+               g_writes == writes_before + 1 && g_last_action == PK_ACTION_LOCK &&
+               app.busy && app.has_pending &&
+               app.pending.kind == PK_PENDING_COMMAND &&
+               app.pending.action == PK_ACTION_LOCK &&
+               app.pending.id != verify_id,
+           "s3_verify_off_gate_repress_cancels_lock_verify_and_sends");
+
+    /* Late lock observation for cancelled V1 must not finish active LOCK C2. */
+    {
+        pk_lock_packet_t stale = {0};
+        stale.request_id = verify_id;
+        stale.authenticated = true;
+        stale.correlated = true;
+        stale.adapter_verified = true;
+        stale.lock = PK_LOCK_READ_LOCKED;
+        stale.closures = closures;
+        stale.closures_complete = true;
+        stale.complete = true;
+        expect(!pk_app_lock_packet(&app, &stale) &&
+                   app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
+                   app.pending.action == PK_ACTION_LOCK && app.busy,
+               "s3_verify_off_gate_stale_lock_pkt_ignored");
+    }
+
+    pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+    {
+        pk_lock_packet_t fresh = {0};
+        fresh.request_id = app.pending.id;
+        fresh.authenticated = true;
+        fresh.correlated = true;
+        fresh.adapter_verified = true;
+        fresh.lock = PK_LOCK_READ_LOCKED;
+        fresh.closures = closures;
+        fresh.closures_complete = true;
+        fresh.complete = true;
+        expect(pk_app_lock_packet(&app, &fresh) &&
+                   !app.has_pending && !app.busy &&
+                   app.vcsec_lock_state == PK_LOCK_READ_LOCKED,
+               "s3_verify_off_gate_fresh_lock_verify_completes");
+    }
+
+    /* 3. UNLOCK_VERIFY leaves app->busy == false; moving veto blocks re-press
+     *    without cancelling active UNLOCK_VERIFY; when stationary in Park,
+     *    re-press cancels UNLOCK_VERIFY and serially sends UNLOCK. */
+    app.now += 100u;
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(pk_app_commit(&app, &intent, app.now) &&
+               app.busy && app.pending.action == PK_ACTION_UNLOCK,
+           "s3_verify_off_gate_unlock_cmd_busy");
+    pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true);
+    expect(app.has_pending && app.pending.kind == PK_PENDING_UNLOCK_VERIFY && !app.busy,
+           "s3_verify_off_gate_unlock_verify_not_busy");
+    verify_id = app.pending.id;
+
+    /* Moving veto (D07-D09) blocks UNLOCK during UNLOCK_VERIFY without dropping V1. */
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 30000u;
+    expect(pk_app_known_motion(&app), "s3_verify_off_gate_seed_motion");
+    writes_before = g_writes;
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(!pk_app_commit(&app, &intent, app.now + 50u) &&
+               g_writes == writes_before && app.has_pending &&
+               app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+               app.pending.id == verify_id && app.message == PK_MSG_MOVING,
+           "s3_verify_off_gate_moving_veto_preserves_unlock_verify");
+
+    /* Back in Park & fresh: re-press cancels V1 and sends new UNLOCK. */
+    app.moving = false;
+    app.motion = PK_MOTION_UNKNOWN;
+    app.motion_until = 0u;
+    app.grant.received = app.now + 100u;
+    app.grant.until = app.now + 30000u;
+    app.now += 100u;
+    writes_before = g_writes;
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(pk_app_commit(&app, &intent, app.now + 20u) &&
+               g_writes == writes_before + 1 && g_last_action == PK_ACTION_UNLOCK &&
+               app.busy && app.has_pending &&
+               app.pending.kind == PK_PENDING_COMMAND &&
+               app.pending.action == PK_ACTION_UNLOCK &&
+               app.pending.id != verify_id,
+           "s3_verify_off_gate_repress_cancels_unlock_verify_and_sends");
+
+    /* Legacy UNLOCK_VERIFY observation cannot complete active UNLOCK. */
+    pk_app_vcsec_status_observed(&app, false, PK_LOCK_READ_LOCKED);
+    expect(app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
+               app.pending.action == PK_ACTION_UNLOCK && app.busy,
+           "s3_verify_off_gate_stale_unlock_verify_ignored");
+
+    tend(&app);
+}
+
 int main(void)
 {
     test_frozen_timing();
     test_lock_disconnect_is_not_a_second_lock();
     test_cancel_switch_and_wait();
     test_lock_verify_failures();
+    test_verify_off_command_gate();
     test_wake_budget();
     test_qualification_and_motion();
     test_invalid_speed_motion();

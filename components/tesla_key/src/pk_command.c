@@ -80,7 +80,11 @@ const char *pk_app_guard(pk_app_t *app, pk_action_t action, const pk_intent_t *p
         pk_app_set_msg(app, why);
         return pk_copy(why);
     }
-    if (app->busy) {
+    if (app->busy ||
+        (app->has_pending &&
+         app->pending.kind != PK_PENDING_LOCK_VERIFY &&
+         app->pending.kind != PK_PENDING_UNLOCK_VERIFY &&
+         !(app->pending.kind == PK_PENDING_STATUS && app->status_silent))) {
         why = PK_MSG_BUSY_NO_QUEUE;
         pk_app_set_msg(app, why);
         return pk_copy(why);
@@ -301,7 +305,11 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     }
     /* A rejected overlap is not a cancellation. Leave the frozen gesture,
      * its parameters, and its wake budget untouched. */
-    if (app->busy) {
+    if (app->busy ||
+        (app->has_pending &&
+         app->pending.kind != PK_PENDING_LOCK_VERIFY &&
+         app->pending.kind != PK_PENDING_UNLOCK_VERIFY &&
+         !(app->pending.kind == PK_PENDING_STATUS && app->status_silent))) {
         pk_app_set_msg(app, PK_MSG_BUSY_NO_QUEUE);
         return false;
     }
@@ -355,6 +363,16 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
         app->paired && app->vcsec_status_valid && app->vcsec_asleep &&
         action_domain(intent->action) == PK_DOMAIN_INFOTAINMENT) {
         pk_intent_t frozen = *intent;
+        if (app->has_pending &&
+            (app->pending.kind == PK_PENDING_LOCK_VERIFY ||
+             app->pending.kind == PK_PENDING_UNLOCK_VERIFY)) {
+            pk_ble_invalidate_in_flight(app);
+            app->has_pending = false;
+            memset(&app->pending, 0, sizeof(app->pending));
+            app->lock_fsm = PK_LOCK_FSM_IDLE;
+            app->lock_alert_active = false;
+            app->result_auto_return = false;
+        }
         if (!pk_app_start_wake_then(app)) {
             pk_app_set_msg(app, PK_MSG_WAKE_FAIL);
             return false;
@@ -387,10 +405,23 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
         return false;
     }
 
-    /* A background status probe may still own the one-shot wire slot. Cancel it
-     * before a user gesture; never overwrite an active transaction. */
-    pk_ble_release_in_flight(app);
+    /* Cancel an in-flight verify observation (and invalidate its transaction)
+     * before serially issuing the new command; otherwise release any background
+     * status probe without overwriting an active transaction. */
+    if (app->has_pending &&
+        (app->pending.kind == PK_PENDING_LOCK_VERIFY ||
+         app->pending.kind == PK_PENDING_UNLOCK_VERIFY)) {
+        pk_ble_invalidate_in_flight(app);
+        app->has_pending = false;
+        memset(&app->pending, 0, sizeof(app->pending));
+        app->lock_fsm = PK_LOCK_FSM_IDLE;
+        app->lock_alert_active = false;
+        app->result_auto_return = false;
+    } else {
+        pk_ble_release_in_flight(app);
+    }
     app->status_silent = false;
+    app->status_need_send = false;
     app->serial++;
     pk_arbiter_invalidate(&app->keys);
     if (intent->action != PK_ACTION_CHARGE_PORT_OPEN &&
@@ -466,6 +497,7 @@ bool pk_app_command_result(pk_app_t *app, pk_id_t op_id, pk_cmd_result_t result,
         app->pending.deadline = app->now + pk_plan_deadline(PK_PLAN_UNLOCK_VERIFY);
         app->intent_deadline = 0;
         app->has_pending = true;
+        pk_app_set_busy(app, false);
         {
             pk_err_t rc = pk_ble_send_once(app, PK_DOMAIN_VCSEC,
                                            PK_ACTION_VCSEC_GET_STATUS_ONCE,

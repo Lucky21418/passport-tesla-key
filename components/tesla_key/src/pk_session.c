@@ -417,6 +417,48 @@ void pk_session_note_req_id(pk_session_ctx_t *ctx, int slot, uint32_t conn_gen,
     ctx->req_id_next[idx] = (uint8_t)((pos + 1u) % PK_SESSION_REQ_ID_CAP);
 }
 
+static bool bytes_any_nonzero(const uint8_t *buf, size_t len)
+{
+    if (!buf) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        if (buf[i] != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void pk_session_cancel_request(pk_session_ctx_t *ctx, pk_proto_domain_t domain,
+                               const uint8_t uuid[PK_PROTO_UUID_LEN],
+                               const uint8_t req_id[17])
+{
+    int idx;
+
+    if (!ctx || (idx = session_index(domain)) < 0) {
+        return;
+    }
+    if (bytes_any_nonzero(req_id, 17u)) {
+        for (int i = 0; i < PK_SESSION_REQ_ID_CAP; ++i) {
+            if (ctx->req_ids[idx][i].valid &&
+                memcmp(ctx->req_ids[idx][i].req_id, req_id, 17u) == 0) {
+                memset(&ctx->req_ids[idx][i], 0, sizeof(ctx->req_ids[idx][i]));
+            }
+        }
+    }
+    if (bytes_any_nonzero(uuid, PK_PROTO_UUID_LEN)) {
+        if (ctx->request[idx].valid &&
+            memcmp(ctx->request[idx].uuid, uuid, PK_PROTO_UUID_LEN) == 0) {
+            memset(&ctx->request[idx], 0, sizeof(ctx->request[idx]));
+        }
+        if (ctx->signed_request[idx].valid &&
+            memcmp(ctx->signed_request[idx].uuid, uuid, PK_PROTO_UUID_LEN) == 0) {
+            memset(&ctx->signed_request[idx], 0, sizeof(ctx->signed_request[idx]));
+        }
+    }
+}
+
 bool pk_session_accept_observation_rx(pk_session_ctx_t *ctx,
                                       const pk_session_obs_in_t *in,
                                       uint8_t *plain_out, size_t plain_cap,

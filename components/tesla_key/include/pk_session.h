@@ -148,6 +148,14 @@ pk_proto_rx_window_t *pk_session_rx_window_for_req(pk_session_ctx_t *ctx,
 void pk_session_note_req_id(pk_session_ctx_t *ctx, int slot, uint32_t conn_gen,
                             pk_proto_domain_t domain, const uint8_t req_id[17]);
 
+/* Invalidate a previously noted request's uuid and 17-byte req_id (for
+ * example when cancelling an in-flight verification observation) so late
+ * replies or attributed faults for that transaction cannot match passive
+ * observation or fault correlation. */
+void pk_session_cancel_request(pk_session_ctx_t *ctx, pk_proto_domain_t domain,
+                               const uint8_t uuid[PK_PROTO_UUID_LEN],
+                               const uint8_t req_id[17]);
+
 typedef struct {
     int                        slot;
     uint32_t                   conn_gen;

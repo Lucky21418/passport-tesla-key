@@ -301,6 +301,7 @@ void pk_app_vcsec_status(pk_app_t *app, bool asleep, pk_lock_read_t lock_state)
         pk_ble_release_in_flight(app);
         app->has_pending = false;
         pk_app_set_busy(app, false);
+        pk_app_bump_generation(app);
         if (app->pending.kind == PK_PENDING_UNLOCK_VERIFY) {
             app->result_auto_return = false;
             if (lock_state == PK_LOCK_READ_UNLOCKED) {
@@ -335,6 +336,7 @@ void pk_app_vcsec_status_observed(pk_app_t *app, bool asleep, pk_lock_read_t loc
         pk_ble_release_in_flight(app);
         app->has_pending = false;
         pk_app_set_busy(app, false);
+        pk_app_bump_generation(app);
         app->result_auto_return = false;
         pk_app_set_msg(app, PK_MSG_CMD_UNCONFIRMED);
         if (app->low_battery) {

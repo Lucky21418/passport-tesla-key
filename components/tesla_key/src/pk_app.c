@@ -60,6 +60,7 @@ static void expire_pending(pk_app_t *app)
         app->pending.deadline = app->now + pk_plan_deadline(PK_PLAN_UNLOCK_VERIFY);
         app->intent_deadline = 0;
         app->has_pending = true;
+        pk_app_set_busy(app, false);
         {
             pk_err_t rc = pk_ble_send_once(app, PK_DOMAIN_VCSEC,
                                            PK_ACTION_VCSEC_GET_STATUS_ONCE,

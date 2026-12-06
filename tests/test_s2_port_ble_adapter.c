@@ -2093,6 +2093,268 @@ int main(void)
               "N22.6", "Reconnect with surviving VCSEC session sets connected + PK_MSG_ALREADY_CONNECTED and starts probe");
     }
 
+    /* ----------------------------------------------------------------------
+     * SUITE N23: LOCK-CONFIRMATION — Verify Off Command Gate & Late V1 Drop
+     * ---------------------------------------------------------------------- */
+    {
+        uint8_t wire[512], vbuf[128];
+        uint8_t v1_route[16], v1_uuid[16], v1_req_id[17];
+        VCSEC_FromVCSECMessage vmsg;
+        pb_ostream_t vs;
+        size_t wlen;
+
+        /* N23.1: LOCK -> LOCK_VERIFY(V1) -> re-issue LOCK(C2) cancels V1;
+         * late V1 status & fault are dropped and cannot complete C2. */
+        setup_connected_slot0(247u, true);
+        g_app.vcsec_status_valid = true;
+        g_app.vcsec_asleep = false;
+        g_app.vcsec_lock_state = PK_LOCK_READ_UNLOCKED;
+        g_app.now = g_now_ms;
+        {
+            pk_qualify_sample_t qs;
+            pk_scope_t sc;
+            (void)pk_app_request_qualification(&g_app, false, false);
+            sc = g_app.pending.scope;
+            pk_qualify_fill_drive(&qs, g_app.pending.id, &sc, true, PK_SHIFT_P,
+                                  true, 0, true, 0, false, false, false, true,
+                                  (int64_t)g_now_ms);
+            (void)pk_app_qualification_result(&g_app, &qs);
+        }
+        pk_intent_t lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
+        bool c1_ok = pk_app_commit(&g_app, &lock_in, g_now_ms);
+        pk_id_t c1_id = g_app.pending.id;
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_commandStatus_tag;
+        vmsg.sub_message.commandStatus.operationStatus =
+            VCSEC_OperationStatus_E_OPERATIONSTATUS_OK;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, s_wire_txns[0].req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool entered_v1 = (c1_ok && g_app.has_pending &&
+                           g_app.pending.kind == PK_PENDING_LOCK_VERIFY &&
+                           !g_app.busy && s_wire_txns[0].active &&
+                           s_wire_txns[0].txn_id == g_app.pending.id);
+        pk_id_t v1_id = g_app.pending.id;
+        memcpy(v1_route, s_wire_txns[0].routing_addr, sizeof(v1_route));
+        memcpy(v1_uuid, s_wire_txns[0].uuid, sizeof(v1_uuid));
+        memcpy(v1_req_id, s_wire_txns[0].req_id, sizeof(v1_req_id));
+
+        /* Re-issue LOCK -> cancels V1 and sends C2 serially */
+        g_now_ms += 50u;
+        g_app.now = g_now_ms;
+        int writes_before_c2 = g_gatt_write_calls;
+        lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
+        bool c2_ok = pk_app_commit(&g_app, &lock_in, g_now_ms);
+        pk_id_t c2_id = g_app.pending.id;
+        bool sent_c2 = (c2_ok && c2_id != c1_id && c2_id != v1_id &&
+                        g_app.busy && g_app.pending.kind == PK_PENDING_COMMAND &&
+                        g_app.pending.action == PK_ACTION_LOCK &&
+                        s_wire_txns[0].active && s_wire_txns[0].txn_id == c2_id &&
+                        g_gatt_write_calls == writes_before_c2 + 1);
+
+        /* Late V1 VehicleStatus(LOCKED) + late V1 fault -> both dropped! */
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
+        vmsg.sub_message.vehicleStatus.vehicleLockState =
+            VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_LOCKED;
+        vmsg.sub_message.vehicleStatus.vehicleSleepStatus = 1;
+        vmsg.sub_message.vehicleStatus.has_closureStatuses = true;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   v1_route, v1_uuid, vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, v1_req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool v1_reply_dropped = (g_app.has_pending &&
+                                 g_app.pending.kind == PK_PENDING_COMMAND &&
+                                 g_app.pending.id == c2_id && g_app.busy);
+
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   v1_route, v1_uuid, NULL, 0,
+                                   NULL, NULL, false, 0u, false,
+                                   PK_PROTO_FAULT_INVALID_COUNTER);
+        inject_rx_wire(wire, wlen);
+        bool v1_fault_dropped = (g_app.has_pending &&
+                                 g_app.pending.kind == PK_PENDING_COMMAND &&
+                                 g_app.pending.id == c2_id &&
+                                 port_slot_keys(0)->vcsec.valid &&
+                                 s_wire_txns[0].active && s_wire_txns[0].txn_id == c2_id);
+        check(entered_v1 && sent_c2 && v1_reply_dropped && v1_fault_dropped,
+              "N23.1", "LOCK_VERIFY->re-LOCK cancels V1 and drops late V1 reply/fault without completing C2");
+
+        /* N23.2: LOCK_VERIFY(V1) -> re-issue Infotainment FLASH cancels V1;
+         * late V1 fault/reply cannot kill active Infotainment command. */
+        setup_connected_slot0(247u, true);
+        g_app.vcsec_status_valid = true;
+        g_app.vcsec_asleep = false;
+        g_app.vcsec_lock_state = PK_LOCK_READ_UNLOCKED;
+        g_app.caps.action[PK_ACTION_FLASH] = PK_CAP_YES;
+        g_app.now = g_now_ms;
+        {
+            pk_qualify_sample_t qs;
+            pk_scope_t sc;
+            (void)pk_app_request_qualification(&g_app, false, false);
+            sc = g_app.pending.scope;
+            pk_qualify_fill_drive(&qs, g_app.pending.id, &sc, true, PK_SHIFT_P,
+                                  true, 0, true, 0, false, false, false, true,
+                                  (int64_t)g_now_ms);
+            (void)pk_app_qualification_result(&g_app, &qs);
+        }
+        lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
+        (void)pk_app_commit(&g_app, &lock_in, g_now_ms);
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_commandStatus_tag;
+        vmsg.sub_message.commandStatus.operationStatus =
+            VCSEC_OperationStatus_E_OPERATIONSTATUS_OK;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, s_wire_txns[0].req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        memcpy(v1_route, s_wire_txns[0].routing_addr, sizeof(v1_route));
+        memcpy(v1_uuid, s_wire_txns[0].uuid, sizeof(v1_uuid));
+        memcpy(v1_req_id, s_wire_txns[0].req_id, sizeof(v1_req_id));
+
+        g_now_ms += 50u;
+        g_app.now = g_now_ms;
+        pk_intent_t flash_in = pk_app_make_intent(&g_app, PK_ACTION_FLASH);
+        bool flash_ok = pk_app_commit(&g_app, &flash_in, g_now_ms);
+        pk_id_t flash_id = g_app.pending.id;
+        bool v1_wire_cleared = !s_wire_txns[0].active && s_wire_txns[1].active &&
+                               s_wire_txns[1].txn_id == flash_id;
+
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
+        vmsg.sub_message.vehicleStatus.vehicleLockState =
+            VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_LOCKED;
+        vmsg.sub_message.vehicleStatus.vehicleSleepStatus = 1;
+        vmsg.sub_message.vehicleStatus.has_closureStatuses = true;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   v1_route, v1_uuid, vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, v1_req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   v1_route, v1_uuid, NULL, 0,
+                                   NULL, NULL, false, 0u, false,
+                                   PK_PROTO_FAULT_TIMEOUT);
+        inject_rx_wire(wire, wlen);
+        check(flash_ok && v1_wire_cleared && g_app.has_pending &&
+              g_app.pending.action == PK_ACTION_FLASH &&
+              g_app.pending.id == flash_id && s_wire_txns[1].active &&
+              port_slot_keys(0)->vcsec.valid,
+              "N23.2", "Late V1 reply/fault after verify cancel cannot disturb active Infotainment cmd");
+
+        /* N23.3: UNLOCK -> UNLOCK_VERIFY(V1) -> re-UNLOCK -> UNLOCK_VERIFY(V2);
+         * late LOCKED from V1 is dropped; UNLOCKED from V2 completes verify. */
+        setup_connected_slot0(247u, true);
+        g_app.vcsec_status_valid = true;
+        g_app.vcsec_asleep = false;
+        g_app.vcsec_lock_state = PK_LOCK_READ_LOCKED;
+        g_app.now = g_now_ms;
+        {
+            pk_qualify_sample_t qs;
+            pk_scope_t sc;
+            (void)pk_app_request_qualification(&g_app, false, false);
+            sc = g_app.pending.scope;
+            pk_qualify_fill_drive(&qs, g_app.pending.id, &sc, true, PK_SHIFT_P,
+                                  true, 0, true, 0, false, false, false, true,
+                                  (int64_t)g_now_ms);
+            (void)pk_app_qualification_result(&g_app, &qs);
+        }
+        pk_intent_t unlock_in = pk_app_make_intent(&g_app, PK_ACTION_UNLOCK);
+        (void)pk_app_commit(&g_app, &unlock_in, g_now_ms);
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_commandStatus_tag;
+        vmsg.sub_message.commandStatus.operationStatus =
+            VCSEC_OperationStatus_E_OPERATIONSTATUS_OK;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, s_wire_txns[0].req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool entered_uv1 = (g_app.has_pending &&
+                            g_app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+                            !g_app.busy && s_wire_txns[0].active);
+        pk_id_t uv1_id = g_app.pending.id;
+        memcpy(v1_route, s_wire_txns[0].routing_addr, sizeof(v1_route));
+        memcpy(v1_uuid, s_wire_txns[0].uuid, sizeof(v1_uuid));
+        memcpy(v1_req_id, s_wire_txns[0].req_id, sizeof(v1_req_id));
+
+        /* Re-issue UNLOCK -> cancels UV1, sends UC2 -> enters UV2 */
+        g_now_ms += 50u;
+        g_app.now = g_now_ms;
+        unlock_in = pk_app_make_intent(&g_app, PK_ACTION_UNLOCK);
+        bool uc2_ok = pk_app_commit(&g_app, &unlock_in, g_now_ms);
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_commandStatus_tag;
+        vmsg.sub_message.commandStatus.operationStatus =
+            VCSEC_OperationStatus_E_OPERATIONSTATUS_OK;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, s_wire_txns[0].req_id,
+                                   true, 1u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool entered_uv2 = (uc2_ok && g_app.has_pending &&
+                            g_app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+                            !g_app.busy && g_app.pending.id != uv1_id &&
+                            s_wire_txns[0].active);
+        pk_id_t uv2_id = g_app.pending.id;
+
+        /* Late LOCKED from V1 must be dropped without completing UV2 */
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
+        vmsg.sub_message.vehicleStatus.vehicleLockState =
+            VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_LOCKED;
+        vmsg.sub_message.vehicleStatus.vehicleSleepStatus = 1;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   v1_route, v1_uuid, vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, v1_req_id,
+                                   true, 2u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool uv1_dropped = (g_app.has_pending &&
+                            g_app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+                            g_app.pending.id == uv2_id);
+
+        /* UNLOCKED from V2 succeeds */
+        memset(&vmsg, 0, sizeof(vmsg));
+        vmsg.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
+        vmsg.sub_message.vehicleStatus.vehicleLockState =
+            VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED;
+        vmsg.sub_message.vehicleStatus.vehicleSleepStatus = 1;
+        vs = pb_ostream_from_buffer(vbuf, sizeof(vbuf));
+        pb_encode(&vs, VCSEC_FromVCSECMessage_fields, &vmsg);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   vbuf, vs.bytes_written,
+                                   &port_slot_keys(0)->vcsec, s_wire_txns[0].req_id,
+                                   true, 3u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool uv2_completed = (!g_app.has_pending && !g_app.busy &&
+                              g_app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED);
+        check(entered_uv1 && entered_uv2 && uv1_dropped && uv2_completed,
+              "N23.3", "UNLOCK_VERIFY V1->re-UNLOCK->V2 drops late LOCKED from V1 and completes on UNLOCKED from V2");
+    }
+
     printf("\nSUMMARY: %d PASS, %d FAIL (total %d)\n", g_pass, g_fail, g_pass + g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
