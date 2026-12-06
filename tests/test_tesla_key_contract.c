@@ -4116,6 +4116,227 @@ static void test_vehicle_list_delete_gesture(void)
            "list-del-4: long ▼ during known motion does not open delete confirm");
 }
 
+static pk_id_t g_lconf_cancelled_txns[8];
+static int g_lconf_cancel_count;
+static int g_lconf_seq;
+static int g_lconf_cancel_seq;
+static int g_lconf_write_seq;
+
+static pk_err_t lconf_capture_write(void *ctx, const pk_ble_frame_t *frame)
+{
+    g_lconf_write_seq = ++g_lconf_seq;
+    return capture_write(ctx, frame);
+}
+
+static pk_err_t lconf_record_cancel(void *ctx, pk_id_t txn)
+{
+    (void)ctx;
+    if (txn != 0 && g_lconf_cancel_count < 8) {
+        g_lconf_cancelled_txns[g_lconf_cancel_count++] = txn;
+        g_lconf_cancel_seq = ++g_lconf_seq;
+    }
+    return PK_OK;
+}
+
+static void test_lock_confirmation_verify_off_gate(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    pk_intent_t intent;
+    pk_id_t cmd1_id;
+    pk_id_t verify1_id;
+    pk_id_t cmd2_id;
+    pk_lock_packet_t pkt;
+    pk_closure_t cls[PK_CLOSURE_COUNT];
+
+    /* 1. Boundary 1: Command send window (PK_PENDING_COMMAND) still rejects re-press.
+     *    Verification window (PK_PENDING_LOCK_VERIFY) does NOT occupy app.busy,
+     *    cancels in-flight observation + invalidates old txn, re-runs safety gates,
+     *    and serially sends the next command. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    ad.radio.write_once = lconf_capture_write;
+    ad.radio.cancel = lconf_record_cancel;
+    g_lconf_cancel_count = 0;
+    g_lconf_seq = 0;
+    g_lconf_cancel_seq = 0;
+    g_lconf_write_seq = 0;
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+
+    /* Click ● -> sends LOCK (cmd1) */
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1150u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_tick(&app, 1150u + PK_DOUBLE_MS + 10u);
+    expect(app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
+           app.pending.action == PK_ACTION_LOCK && app.busy && g_cap_writes == 1,
+           "lconf-1: initial LOCK enters PK_PENDING_COMMAND with busy=true");
+    cmd1_id = app.pending.id;
+
+    /* Re-press during command send window -> MUST still reject (Boundary 1) */
+    (void)pk_app_button_edge(&app, 1500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    expect(app.message == PK_MSG_BUSY_NO_QUEUE && g_cap_writes == 1 &&
+           app.pending.id == cmd1_id,
+           "lconf-1: dot press inside command send window still rejects");
+    (void)pk_app_button_edge(&app, 1540u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(!pk_app_commit(&app, &intent, 1600u) && app.message == PK_MSG_BUSY_NO_QUEUE &&
+           g_cap_writes == 1 && app.pending.id == cmd1_id,
+           "lconf-1: commit inside command send window still rejects");
+
+    /* LOCK ACCEPTED -> enters PK_PENDING_LOCK_VERIFY without holding busy */
+    expect(pk_app_command_result(&app, cmd1_id, PK_CMD_RESULT_ACCEPTED, true),
+           "lconf-1: LOCK ACCEPTED starts verify");
+    expect(app.has_pending && app.pending.kind == PK_PENDING_LOCK_VERIFY &&
+           app.lock_fsm == PK_LOCK_FSM_VERIFY && !app.busy &&
+           app.vcsec_lock_state == PK_LOCK_READ_UNLOCKED && g_cap_writes == 2,
+           "lconf-1: LOCK_VERIFY leaves app.busy=false without optimistic flip");
+    verify1_id = app.pending.id;
+    expect(verify1_id != cmd1_id, "lconf-1: verify gets fresh txn id");
+
+    /* Click ● during PK_PENDING_LOCK_VERIFY -> cancels verify1, invalidates old txn, sends cmd2 */
+    g_lconf_cancel_count = 0;
+    g_lconf_cancel_seq = 0;
+    g_lconf_write_seq = 0;
+    (void)pk_app_button_edge(&app, 1700u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1750u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_tick(&app, 1750u + PK_DOUBLE_MS + 10u);
+    expect(g_lconf_cancel_count == 1 && g_lconf_cancelled_txns[0] == verify1_id &&
+           g_lconf_cancel_seq > 0 && g_lconf_cancel_seq < g_lconf_write_seq,
+           "lconf-1: re-send cancels verify1 serially before new write");
+    expect(app.has_pending && app.pending.kind == PK_PENDING_COMMAND &&
+           app.pending.action == PK_ACTION_LOCK && app.pending.id != verify1_id &&
+           app.lock_fsm == PK_LOCK_FSM_LOCK_PENDING && app.busy && g_cap_writes == 3,
+           "lconf-1: re-send starts new LOCK command with busy=true");
+    cmd2_id = app.pending.id;
+
+    /* Late lock_packet for cancelled verify1_id MUST be rejected */
+    memset(cls, 0, sizeof(cls));
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.request_id = verify1_id;
+    pkt.authenticated = true;
+    pkt.correlated = true;
+    pkt.adapter_verified = true;
+    pkt.lock = PK_LOCK_READ_LOCKED;
+    pkt.closures = cls;
+    pkt.closures_complete = true;
+    pkt.complete = true;
+    expect(!pk_app_lock_packet(&app, &pkt) && app.has_pending &&
+           app.pending.id == cmd2_id && app.busy,
+           "lconf-1: late packet for cancelled verify1 does not complete cmd2");
+
+    /* Pressing again while cmd2 is in its command send window MUST reject (Boundary 1) */
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(!pk_app_commit(&app, &intent, 2150u) && app.message == PK_MSG_BUSY_NO_QUEUE &&
+           g_cap_writes == 3 && app.pending.id == cmd2_id,
+           "lconf-1: re-press inside cmd2 send window rejects");
+
+    /* 2. UNLOCK_VERIFY also leaves busy=false, re-runs D07/D09 safety gates,
+     *    and allows serial re-send when safe while rejecting when moving. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    ad.radio.write_once = lconf_capture_write;
+    ad.radio.cancel = lconf_record_cancel;
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_LOCKED);
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(pk_app_commit(&app, &intent, 1100u) && app.busy, "lconf-2: UNLOCK commits");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "lconf-2: UNLOCK ACCEPTED starts unlock verify");
+    expect(app.has_pending && app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+           !app.busy && app.vcsec_lock_state == PK_LOCK_READ_LOCKED,
+           "lconf-2: UNLOCK_VERIFY leaves busy=false without optimistic flip");
+    verify1_id = app.pending.id;
+
+    /* D07/D09: Moving during UNLOCK_VERIFY rejects UNLOCK without killing verify1 */
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 10000u;
+    g_lconf_cancel_count = 0;
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(!pk_app_commit(&app, &intent, 1200u) && app.message == PK_MSG_MOVING &&
+           app.has_pending && app.pending.kind == PK_PENDING_UNLOCK_VERIFY &&
+           app.pending.id == verify1_id && g_lconf_cancel_count == 0,
+           "lconf-2: D07/D09 moving rejects UNLOCK during verify and preserves verify1");
+
+    /* Stationary again -> UNLOCK during UNLOCK_VERIFY cancels verify1 and sends cmd2 */
+    pk_app_motion_unknown(&app);
+    g_lconf_cancel_count = 0;
+    intent = pk_app_make_intent(&app, PK_ACTION_UNLOCK);
+    expect(pk_app_commit(&app, &intent, 1300u) && g_lconf_cancel_count == 1 &&
+           g_lconf_cancelled_txns[0] == verify1_id && app.has_pending &&
+           app.pending.kind == PK_PENDING_COMMAND && app.pending.action == PK_ACTION_UNLOCK &&
+           app.pending.id != verify1_id && app.busy,
+           "lconf-2: safe UNLOCK during UNLOCK_VERIFY cancels verify1 and sends cmd2");
+
+    /* 3. Park gate + wake-then during LOCK_VERIFY re-run safety gates properly */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    ad.radio.write_once = lconf_capture_write;
+    ad.radio.cancel = lconf_record_cancel;
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(pk_app_commit(&app, &intent, 1100u), "lconf-3: LOCK commits");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "lconf-3: LOCK_VERIFY active");
+    verify1_id = app.pending.id;
+    g_lconf_cancel_count = 0;
+    g_cap_writes = 0;
+    /* No fresh park grant -> FRUNK_OPEN must enter qualification, NOT send FRUNK_OPEN */
+    intent = pk_app_make_intent(&app, PK_ACTION_FRUNK_OPEN);
+    expect(pk_app_commit(&app, &intent, 1200u) && g_lconf_cancel_count == 1 &&
+           g_lconf_cancelled_txns[0] == verify1_id && app.has_pending &&
+           app.pending.kind == PK_PENDING_QUALIFICATION && app.has_deferred &&
+           app.deferred.action == PK_ACTION_FRUNK_OPEN && g_cap_writes == 1 &&
+           g_cap_frame.action == PK_ACTION_GET_QUALIFICATION,
+           "lconf-3: park-gated FRUNK during LOCK_VERIFY cancels verify and runs qualification");
+
+    /* Asleep Infotainment command during LOCK_VERIFY cancels verify and enters wake-then */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    ad.radio.write_once = lconf_capture_write;
+    ad.radio.cancel = lconf_record_cancel;
+    pk_app_vcsec_status(&app, true, PK_LOCK_READ_UNLOCKED);
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(pk_app_commit(&app, &intent, 1100u), "lconf-3b: LOCK commits asleep");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "lconf-3b: LOCK_VERIFY active asleep");
+    verify1_id = app.pending.id;
+    g_lconf_cancel_count = 0;
+    g_cap_writes = 0;
+    intent = pk_app_make_intent(&app, PK_ACTION_CLIMATE_ON);
+    expect(pk_app_commit(&app, &intent, 1200u) && g_lconf_cancel_count == 1 &&
+           g_lconf_cancelled_txns[0] == verify1_id && app.has_pending &&
+           app.pending.kind == PK_PENDING_WAKE_THEN && app.has_deferred &&
+           app.deferred.action == PK_ACTION_CLIMATE_ON && g_cap_writes == 1 &&
+           g_cap_frame.action == PK_ACTION_VCSEC_WAKE_ONCE,
+           "lconf-3b: asleep Infotainment cmd during LOCK_VERIFY cancels verify and enters WAKE_THEN");
+
+    /* 4. Boundary 3: Once observation updates before single-click commits,
+     *    pre-update key-down intent MUST NOT fire. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+    expect(pk_app_commit(&app, &intent, 1100u), "lconf-4: LOCK commits");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "lconf-4: LOCK_VERIFY active");
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 1200u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1240u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    /* Observation arrives at 1300 ms (< 1240 + 300) and updates lock to LOCKED */
+    memset(cls, 0, sizeof(cls));
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.request_id = app.pending.id;
+    pkt.authenticated = true;
+    pkt.correlated = true;
+    pkt.adapter_verified = true;
+    pkt.lock = PK_LOCK_READ_LOCKED;
+    pkt.closures = cls;
+    pkt.closures_complete = true;
+    pkt.complete = true;
+    expect(pk_app_lock_packet(&app, &pkt) && app.vcsec_lock_state == PK_LOCK_READ_LOCKED,
+           "lconf-4: verify observation completes");
+    (void)pk_app_tick(&app, 1240u + PK_DOUBLE_MS + 10u);
+    expect(g_cap_writes == 0 && !app.has_pending &&
+           app.message == PK_MSG_LOCK_CONFIRMED,
+           "lconf-4: pre-update intent does not fire after observation updates");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4173,6 +4394,7 @@ int main(void)
     test_disconnect_preserves_confirmed_lock_state();
     test_vcsec_omitted_closure_and_sleep_defaults();
     test_vehicle_list_delete_gesture();
+    test_lock_confirmation_verify_off_gate();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

@@ -1091,7 +1091,10 @@ static pk_err_t radio_cancel(void *ctx, pk_id_t txn_id)
             }
             s_wire_txns[i].active = false;
         } else if (s_wire_txns[i].txn_id == txn_id) {
+            pk_session_cancel_request(&s_session, s_wire_txns[i].domain,
+                                      s_wire_txns[i].uuid, s_wire_txns[i].req_id);
             s_wire_txns[i].active = false;
+            s_wire_txns[i].txn_id = 0u;
         }
     }
     return PK_OK;
@@ -2030,7 +2033,15 @@ static void handle_rx_frame(pk_app_t *app, int slot, uint32_t conn_gen,
                 pk_proto_vcsec_resp_t vresp;
                 if (pk_proto_parse_vcsec_response(s_rx_plain, plain_len, &vresp) &&
                     vresp.has_vehicle_status) {
-                    pk_app_vcsec_status(app, vresp.sleep_status == 2, vresp.lock_state);
+                    bool active_vcsec_verify_or_probe =
+                        app && app->has_pending &&
+                        (app->pending.kind == PK_PENDING_LOCK_VERIFY ||
+                         app->pending.kind == PK_PENDING_UNLOCK_VERIFY ||
+                         (app->pending.kind == PK_PENDING_COMMAND &&
+                          app->pending.action == PK_ACTION_VCSEC_GET_STATUS_ONCE));
+                    if (!active_vcsec_verify_or_probe) {
+                        pk_app_vcsec_status(app, vresp.sleep_status == 2, vresp.lock_state);
+                    }
                 }
             } else if (rmsg.from_domain == PK_PROTO_DOMAIN_INFOTAINMENT) {
                 pk_proto_carserver_resp_t cresp;

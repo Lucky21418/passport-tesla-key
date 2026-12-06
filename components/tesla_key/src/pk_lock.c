@@ -58,7 +58,7 @@ bool pk_app_start_lock_verification(pk_app_t *app, pk_cmd_result_t command_resul
     }
 
     app->serial++;
-    pk_app_set_busy(app, true);
+    pk_app_set_busy(app, false);
     memset(&app->pending, 0, sizeof(app->pending));
     p = &app->pending;
     p->kind = PK_PENDING_LOCK_VERIFY;
@@ -200,6 +200,7 @@ bool pk_app_lock_packet(pk_app_t *app, const pk_lock_packet_t *pkt)
     pk_ble_release_in_flight(app);
     app->has_pending = false;
     pk_app_set_busy(app, false);
+    pk_app_bump_generation(app);
     app->result_auto_return = false;
     if (lock_msg != PK_MSG_LOCK_CONFIRMED || abnormal[0] != '\0') {
         pk_app_present_modal(app, PK_PAGE_RESULT);
