@@ -378,7 +378,7 @@ static pk_tx_outcome_t gatt_write_framed(const uint8_t *msg, size_t msg_len, pk_
     return outcome;
 }
 
-static void send_domain_session_request(int slot, pk_proto_domain_t domain)
+static bool send_domain_session_request(int slot, pk_proto_domain_t domain)
 {
     pk_proto_key_slot_t *ks = port_slot_keys(slot);
     uint8_t addr[16];
@@ -389,14 +389,14 @@ static void send_domain_session_request(int slot, pk_proto_domain_t domain)
     pk_ms_t now = port_now_ms();
 
     if (!ks || !ks->has_keypair || ks->pubkey[0] != 0x04u) {
-        return;
+        return false;
     }
     if (!pk_proto_random_bytes(addr, sizeof(addr)) ||
         !pk_proto_random_bytes(uuid, sizeof(uuid))) {
         pk_proto_zeroize(addr, sizeof(addr));
         pk_proto_zeroize(uuid, sizeof(uuid));
         ESP_LOGW(TAG, "RNG unavailable for SessionInfo request; fail-closed");
-        return;
+        return false;
     }
     radio_snapshot_ex(NULL, NULL, NULL, NULL, &conn_gen);
     pk_proto_route_t route = { domain, addr, uuid };
@@ -405,10 +405,12 @@ static void send_domain_session_request(int slot, pk_proto_domain_t domain)
         /* Record attribution only after the handshake actually left the
          * radio; a failed write must not suppress the next retry. */
         pk_session_note_handshake_ex(&s_session, slot, conn_gen, domain, addr, uuid, now);
+        return true;
     }
+    return false;
 }
 
-static void request_session_if_idle(int slot, pk_proto_domain_t domain)
+static bool request_session_if_idle(int slot, pk_proto_domain_t domain)
 {
     pk_ms_t now = port_now_ms();
     pk_proto_key_slot_t *ks = port_slot_keys(slot);
@@ -418,18 +420,18 @@ static void request_session_if_idle(int slot, pk_proto_domain_t domain)
      * after a BLE reconnect, reuse it and skip the SessionInfo handshake. A
      * stale session (vehicle rebooted) is recovered from the auth fault path. */
     if (!ks || !ks->has_keypair || ks->pubkey[0] != 0x04u) {
-        return;
+        return false;
     }
     sess = (domain == PK_PROTO_DOMAIN_VEHICLE_SECURITY)
                ? &ks->vcsec
                : &ks->infotainment;
     if (sess && sess->valid) {
-        return;
+        return true;
     }
     if (pk_session_handshake_recent(&s_session, slot, domain, now, 1500u)) {
-        return;
+        return true;
     }
-    send_domain_session_request(slot, domain);
+    return send_domain_session_request(slot, domain);
 }
 
 static void post_ble_connected(int slot, uint32_t conn_gen)
@@ -789,7 +791,6 @@ static bool radio_has_session(void *ctx, int vehicle_slot, pk_domain_t domain)
     uint16_t tx_h;
     int active_slot;
     (void)ctx;
-    (void)domain;
 
     if (vehicle_slot == PK_VEHICLE_PAIR_CANDIDATE) {
         return true;
@@ -799,7 +800,37 @@ static bool radio_has_session(void *ctx, int vehicle_slot, pk_domain_t domain)
         return false;
     }
     ks = port_slot_keys(vehicle_slot);
-    return (ks != NULL && ks->has_keypair);
+    if (!ks || !ks->has_keypair) {
+        return false;
+    }
+    if (domain == PK_DOMAIN_VCSEC) {
+        return ks->vcsec.valid;
+    }
+    if (domain == PK_DOMAIN_INFOTAINMENT) {
+        return ks->infotainment.valid;
+    }
+    return false;
+}
+
+static bool radio_can_handshake_on_demand(void *ctx, int vehicle_slot, pk_domain_t domain)
+{
+    pk_proto_key_slot_t *ks;
+    uint16_t conn_h;
+    uint16_t tx_h;
+    int active_slot;
+    (void)ctx;
+
+    if (domain != PK_DOMAIN_INFOTAINMENT ||
+        vehicle_slot == PK_VEHICLE_NONE ||
+        vehicle_slot == PK_VEHICLE_PAIR_CANDIDATE) {
+        return false;
+    }
+    radio_snapshot(&conn_h, &tx_h, NULL, &active_slot);
+    if (conn_h == BLE_HS_CONN_HANDLE_NONE || tx_h == 0 || active_slot != vehicle_slot) {
+        return false;
+    }
+    ks = port_slot_keys(vehicle_slot);
+    return (ks != NULL && ks->has_keypair && ks->vcsec.valid && !ks->infotainment.valid);
 }
 
 static pk_err_t tx_outcome_to_err(pk_tx_outcome_t outcome)
@@ -901,7 +932,6 @@ static pk_err_t radio_write_once(void *ctx, const pk_ble_frame_t *frame)
     int active_slot;
     uint32_t conn_gen = 0;
     bool gatt_ready;
-    bool unsigned_probe;
     active_wire_txn_t *txn;
 
     (void)ctx;
@@ -928,7 +958,9 @@ static pk_err_t radio_write_once(void *ctx, const pk_ble_frame_t *frame)
                ? PK_PROTO_DOMAIN_VEHICLE_SECURITY
                : PK_PROTO_DOMAIN_INFOTAINMENT;
     txn = wire_txn_for_domain(pdom);
-    if (txn->active && txn->txn_id != frame->txn_id) {
+    if (txn->active && txn->txn_id != frame->txn_id &&
+        !(txn->txn_id == 0u && txn->action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
+          frame->txn_id != 0u)) {
         return PK_ERR_BUSY; /* never overwrite/queue behind another wire request */
     }
     memset(txn, 0, sizeof(*txn));
@@ -976,14 +1008,7 @@ static pk_err_t radio_write_once(void *ctx, const pk_ble_frame_t *frame)
     memcpy(txn->inner, inner, inner_len);
     txn->inner_len = inner_len;
 
-    unsigned_probe = (frame->action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
-                      !ks->vcsec.valid);
-    if (unsigned_probe) {
-        pk_proto_route_t route = { pdom, txn->routing_addr, txn->uuid };
-        pk_proto_zeroize(nonce, sizeof(nonce));
-        wire_len = pk_proto_build_unsigned_routable(
-            &route, inner, inner_len, s_tx_wire, sizeof(s_tx_wire));
-    } else {
+    {
         pk_proto_session_t *sess = (pdom == PK_PROTO_DOMAIN_VEHICLE_SECURITY)
                                        ? &ks->vcsec
                                        : &ks->infotainment;
@@ -998,18 +1023,29 @@ static pk_err_t radio_write_once(void *ctx, const pk_ble_frame_t *frame)
             .ttl_seconds   = 5u,
         };
         if (!sess->valid) {
-            /* Domain session not yet established: request SessionInfo once.
-             * Queued is not delivered. A stale DELIVERED must not survive. */
             pk_proto_zeroize(nonce, sizeof(nonce));
+            if (pdom != PK_PROTO_DOMAIN_INFOTAINMENT ||
+                frame->scope.vehicle == PK_VEHICLE_PAIR_CANDIDATE ||
+                !ks->vcsec.valid) {
+                /* VCSEC (or unready link) must never queue into waiting_session
+                 * or claim PK_OK / PK_TX_DELIVERED. */
+                txn->active = false;
+                return tx_outcome_to_err(PK_TX_NOT_SENT);
+            }
+            /* On-demand Infotainment handshake after VCSEC is already valid:
+             * initiate SessionInfo once and return PK_ERR_WAIT_SESSION (NOT PK_OK). */
+            if (!request_session_if_idle(frame->scope.vehicle, pdom)) {
+                txn->active = false;
+                return tx_outcome_to_err(PK_TX_NOT_SENT);
+            }
             txn->waiting_session = true;
-            request_session_if_idle(frame->scope.vehicle, pdom);
             if (port_bound_app()) {
                 port_bound_app()->last_tx_outcome = PK_TX_NOT_SENT;
             }
             if (port_bound_ble()) {
                 port_bound_ble()->last_tx_outcome = PK_TX_NOT_SENT;
             }
-            return PK_OK;
+            return PK_ERR_WAIT_SESSION;
         }
         txn->epoch_gen = sess->epoch_gen;
         wire_len = pk_proto_build_signed_routable(
@@ -1042,22 +1078,6 @@ static pk_err_t radio_write_once(void *ctx, const pk_ble_frame_t *frame)
         diag_event(DIAG_SEND, (uint8_t)pdom, (uint8_t)frame->action, (int)frame->detail, 0);
         return tx_outcome_to_err(PK_TX_DELIVERED);
     }
-
-    if (wire_len == 0) {
-        txn->active = false;
-        return tx_outcome_to_err(PK_TX_NOT_SENT);
-    }
-    {
-        pk_tx_outcome_t outcome = gatt_write_framed(s_tx_wire, wire_len, txn->deadline);
-        if (outcome != PK_TX_DELIVERED) {
-            txn->active = false;
-            return tx_outcome_to_err(outcome);
-        }
-    }
-    pk_session_note_request_ex(&s_session, txn->slot, conn_gen, 0u, pdom,
-                               txn->routing_addr, txn->uuid,
-                               false, port_now_ms());
-    return tx_outcome_to_err(PK_TX_DELIVERED);
 }
 
 static pk_err_t radio_cancel(void *ctx, pk_id_t txn_id)
@@ -1784,6 +1804,17 @@ static bool apply_rx_session_info(pk_app_t *app, int slot, uint32_t conn_gen,
         advance_pairing_from_session(app, slot, rmsg->from_domain);
         return true;
     }
+    if (rmsg->from_domain == PK_PROTO_DOMAIN_VEHICLE_SECURITY &&
+        slot == app->vehicle && slot != PK_VEHICLE_NONE &&
+        ks->vcsec.valid && !app->connected) {
+        uint16_t conn_h = BLE_HS_CONN_HANDLE_NONE;
+        uint16_t tx_h = 0;
+        int active_slot = PK_VEHICLE_NONE;
+        radio_snapshot(&conn_h, &tx_h, NULL, &active_slot);
+        if (conn_h != BLE_HS_CONN_HANDLE_NONE && tx_h != 0 && active_slot == slot) {
+            pk_app_set_connected(app, true);
+        }
+    }
     flush_waiting_session_txn(app, ks, vin, sess, rmsg->from_domain, conn_gen);
     if (rmsg->from_domain == PK_PROTO_DOMAIN_VEHICLE_SECURITY && slot == app->vehicle) {
         start_background_status_probe(app, slot, conn_gen, ks, vin);
@@ -2162,16 +2193,17 @@ static void handle_ble_connected_event(pk_app_t *app, int slot, uint32_t conn_ge
     if (!sent_req && slot != PK_VEHICLE_PAIR_CANDIDATE) {
         pk_proto_key_slot_t *ks = port_slot_keys(slot);
         if (ks && ks->vcsec.valid) {
+            if (slot == app->vehicle && slot != PK_VEHICLE_NONE) {
+                pk_app_set_connected(app, true);
+            }
             /* Reuse the surviving VCSEC session without eagerly handshaking
              * Infotainment (Official A1: pure VCSEC ops stay on VCSEC). */
             start_background_status_probe(app, slot, conn_gen, ks, port_slot_vin(slot));
         } else {
-            /* Handshake VCSEC only; Infotainment handshakes on demand. */
-            request_session_if_idle(slot, PK_PROTO_DOMAIN_VEHICLE_SECURITY);
+            /* Do not set app->connected until VCSEC SessionInfo completes.
+             * Handshake VCSEC only; Infotainment handshakes on demand. */
+            (void)request_session_if_idle(slot, PK_PROTO_DOMAIN_VEHICLE_SECURITY);
         }
-    }
-    if (slot == app->vehicle && slot != PK_VEHICLE_NONE) {
-        pk_app_set_connected(app, true);
     }
 }
 
@@ -2288,6 +2320,7 @@ void port_ble_init_and_attach(pk_app_t *app, pk_ble_adapter_t *ble)
     ble->radio.connect_once = radio_connect_once;
     ble->radio.disconnect = radio_disconnect;
     ble->radio.has_session = radio_has_session;
+    ble->radio.can_handshake_on_demand = radio_can_handshake_on_demand;
     ble->radio.now_ms = radio_now_ms;
     ble->radio.get_mtu = radio_get_mtu;
     pk_ble_adapter_attach(app, ble);

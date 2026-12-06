@@ -162,7 +162,7 @@ static void test_lock_disconnect_is_not_a_second_lock(void)
            "N07: drop is unconfirmed");
     expect(app.motion == PK_MOTION_UNKNOWN && !app.moving, "N11: drop is not stopped");
     pk_app_set_connected(&app, true);
-    expect(!app.has_pending && g_writes == writes && app.message == PK_MSG_RECONNECTED,
+    expect(!app.has_pending && g_writes == writes && app.message == PK_MSG_ALREADY_CONNECTED,
            "N07: reconnect does not send a second LOCK");
 }
 

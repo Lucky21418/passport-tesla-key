@@ -860,7 +860,7 @@ static void test_stable_branch_five_pillars(void)
     expect(!app.has_pending && app.message == PK_MSG_LOCK_UNCONFIRMED,
            "LOCK drop ends unconfirmed and does not start a relay");
     pk_app_set_connected(&app, true);
-    expect(!app.has_pending && app.message == PK_MSG_RECONNECTED,
+    expect(!app.has_pending && app.message == PK_MSG_ALREADY_CONNECTED,
            "reconnect does not commit a second LOCK");
     pk_app_exit_wait(&app);
 
@@ -5241,6 +5241,116 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
            "low-sev-4: armed 1.2s hold sends PK_ACTION_HONK once and disarms");
 }
 
+static bool false_has_session_cb(void *ctx, int slot, pk_domain_t domain)
+{
+    (void)ctx;
+    (void)slot;
+    (void)domain;
+    return false;
+}
+
+static bool true_ondemand_cb(void *ctx, int slot, pk_domain_t domain)
+{
+    (void)ctx;
+    (void)slot;
+    return (domain == PK_DOMAIN_INFOTAINMENT);
+}
+
+static void test_pro_connect_ready_gating(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+
+    /* 1. Pre-session (!connected) on MAIN: ●, ▲, ▼ visibly reject without busy or waiting. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_set_connected(&app, false);
+    app.page = PK_PAGE_MAIN;
+    g_cap_writes = 0;
+
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    expect(!app.connected && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-1: MAIN ● while !connected visibly rejects without busy");
+    (void)pk_app_button_edge(&app, 1160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+
+    expect(!pk_side_press(&app, PK_KEY_UP, 1200u) && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-1: MAIN ▲ while !connected visibly rejects without hold gauge or busy");
+    pk_side_release(&app, PK_KEY_UP, 1250u);
+
+    expect(!pk_side_press(&app, PK_KEY_DOWN, 1300u) && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-1: MAIN ▼ while !connected visibly rejects without hold gauge or busy");
+    pk_side_release(&app, PK_KEY_DOWN, 1350u);
+
+    /* 2. Pre-session (!connected) on SETTINGS: SENTRY, PORT, FLASH visibly reject without
+     * opening editor or occupying busy. */
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_SENTRY;
+    short_dot_at(&app, 1500u);
+    expect(!app.edit_open && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-2: short ● on SENTRY while !connected visibly rejects without opening editor");
+
+    app.focus = PK_SETTING_PORT;
+    short_dot_at(&app, 2000u);
+    expect(!app.edit_open && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-2: short ● on PORT while !connected visibly rejects without opening editor");
+
+    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 2500u + PK_MAIN_HOLD_MS + 10u);
+    (void)pk_app_button_edge(&app, 2500u + PK_MAIN_HOLD_MS + 40u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(!app.edit_open && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-2: long ● on PORT while !connected visibly rejects without opening editor");
+
+    app.focus = PK_SETTING_FLASH;
+    short_dot_at(&app, 3500u);
+    expect(!app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-2: short ● on FLASH while !connected visibly rejects without busy");
+
+    /* 3. Disconnect while already inside SENTRY/PORT editor: field/save commit rejects
+     * visibly with PK_MSG_RECONNECT_FIRST even when draft target is PK_CAP_UNKNOWN. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    pk_app_begin_editor(&app, PK_SETTING_PORT);
+    pk_app_set_connected(&app, false);
+    g_cap_writes = 0;
+    expect(!pk_app_commit_port_editor(&app) && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-3: PORT editor commit after disconnect visibly rejects with RECONNECT_FIRST");
+
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    pk_app_begin_editor(&app, PK_SETTING_SENTRY);
+    pk_app_set_connected(&app, false);
+    g_cap_writes = 0;
+    expect(!pk_app_save_editor(&app) && !app.busy && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
+           "pro-gating-3: SENTRY editor save after disconnect visibly rejects with RECONNECT_FIRST");
+
+    /* 4. Adapter !sess->valid never reports PK_OK or PK_TX_DELIVERED; on-demand
+     * Infotainment returns PK_ERR_WAIT_SESSION with PK_TX_NOT_SENT. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    ad.radio.has_session = false_has_session_cb;
+    ad.radio.can_handshake_on_demand = NULL;
+    g_cap_writes = 0;
+    {
+        pk_err_t rc = pk_ble_send_once(&app, PK_DOMAIN_VCSEC, PK_ACTION_LOCK, app.now + 3000u);
+        expect(rc == PK_ERR_NOT_WIRED && ad.last_tx_outcome == PK_TX_NOT_SENT && g_cap_writes == 0,
+               "pro-gating-4: missing VCSEC session fails closed with NOT_WIRED / NOT_SENT");
+    }
+    ad.radio.can_handshake_on_demand = true_ondemand_cb;
+    {
+        pk_err_t rc = pk_ble_send_once(&app, PK_DOMAIN_INFOTAINMENT, PK_ACTION_FLASH, app.now + 3000u);
+        expect(rc == PK_ERR_WAIT_SESSION && ad.last_tx_outcome == PK_TX_NOT_SENT,
+               "pro-gating-4: on-demand Infotainment without session returns WAIT_SESSION / NOT_SENT");
+    }
+}
+
 
 /* Constructed from official teslamotors/vehicle-command proto field numbers:
  *   car_server.proto Response.actionStatus = 1, vehicleData = 2
@@ -5779,6 +5889,7 @@ int main(void)
     test_confirm_cancel_focus_and_hold_contract();
     test_vehicle_list_delete_gesture();
     test_pro_low_severity_ui_and_horn_guards();
+    test_pro_connect_ready_gating();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

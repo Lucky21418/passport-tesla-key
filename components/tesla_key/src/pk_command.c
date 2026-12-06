@@ -248,6 +248,10 @@ static bool finish_command_send(pk_app_t *app, pk_err_t rc, pk_action_t action)
         pk_app_set_msg(app, PK_MSG_SENT_WAIT);
         return true;
     }
+    if (rc == PK_ERR_WAIT_SESSION) {
+        pk_app_set_msg(app, PK_MSG_QUAL_IN_PROGRESS);
+        return true;
+    }
     if (rc == PK_OK) {
         return true;
     }

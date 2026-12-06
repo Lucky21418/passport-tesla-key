@@ -361,6 +361,14 @@ bool pk_app_commit_port_editor(pk_app_t *app)
     if (!app || !app->edit_open || app->edit_key != PK_SETTING_PORT) {
         return false;
     }
+    if (app->vehicle == PK_VEHICLE_NONE) {
+        pk_app_set_msg(app, PK_MSG_NO_TARGET);
+        return false;
+    }
+    if (!app->connected) {
+        pk_app_set_msg(app, PK_MSG_RECONNECT_FIRST);
+        return false;
+    }
     if (app->draft.bool_enabled == PK_CAP_YES) {
         action = PK_ACTION_CHARGE_PORT_OPEN;
     } else if (app->draft.bool_enabled == PK_CAP_NO) {
@@ -385,6 +393,14 @@ bool pk_app_save_editor(pk_app_t *app)
     key = app->edit_key;
     if (key == PK_SETTING_BRIGHTNESS || key == PK_SETTING_POWER) {
         return save_local_setting(app, key);
+    }
+    if (app->vehicle == PK_VEHICLE_NONE) {
+        pk_app_set_msg(app, PK_MSG_NO_TARGET);
+        return false;
+    }
+    if (!app->connected) {
+        pk_app_set_msg(app, PK_MSG_RECONNECT_FIRST);
+        return false;
     }
     if (key == PK_SETTING_PORT) {
         pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
@@ -444,6 +460,10 @@ bool pk_app_activate_setting(pk_app_t *app, pk_setting_id_t key)
     }
     if (key == PK_SETTING_CLIMATE || key == PK_SETTING_DEFOG) {
         pk_app_set_msg(app, PK_MSG_CAPABILITY);
+        return false;
+    }
+    if (!app->connected) {
+        pk_app_set_msg(app, PK_MSG_RECONNECT_FIRST);
         return false;
     }
     if (key == PK_SETTING_SENTRY) {

@@ -65,13 +65,20 @@ static pk_err_t send_once(void *ctx, const pk_ble_frame_t *frame)
         ad->last_tx_outcome = PK_TX_NOT_SENT;
         return PK_ERR_NOT_WIRED;
     }
-    if (!session_present(ad, frame->scope.vehicle, frame->domain)) {
-        /* Missing session: do not enter Vehicle.StartSession and its
-         * ShouldRetry loop. Report unwired / no session, invent nothing.
-         */
-        ad->rejected_unwired++;
-        ad->last_tx_outcome = PK_TX_NOT_SENT;
-        return PK_ERR_NOT_WIRED;
+    bool had_session = session_present(ad, frame->scope.vehicle, frame->domain);
+    if (!had_session) {
+        bool can_ondemand = (frame->domain == PK_DOMAIN_INFOTAINMENT &&
+                             ad->radio.can_handshake_on_demand != NULL &&
+                             ad->radio.can_handshake_on_demand(
+                                 ad->radio.session_ctx, frame->scope.vehicle, frame->domain));
+        if (!can_ondemand) {
+            /* Missing session: do not enter Vehicle.StartSession and its
+             * ShouldRetry loop. Report unwired / no session, invent nothing.
+             */
+            ad->rejected_unwired++;
+            ad->last_tx_outcome = PK_TX_NOT_SENT;
+            return PK_ERR_NOT_WIRED;
+        }
     }
     if (deadline_passed(ad, frame)) {
         ad->last_tx_outcome = PK_TX_NOT_SENT;
@@ -97,8 +104,14 @@ static pk_err_t send_once(void *ctx, const pk_ble_frame_t *frame)
     /* Exactly one write. No ShouldRetry loop, no RetryInterval resend. */
     rc = ad->radio.write_once(ad->radio.radio_ctx, frame);
     ad->sent_once++;
+    if (!had_session && rc == PK_OK) {
+        /* Never claim PK_TX_DELIVERED when the domain session is not yet valid. */
+        rc = PK_ERR_WAIT_SESSION;
+    }
     if (rc == PK_OK) {
         ad->last_tx_outcome = PK_TX_DELIVERED;
+    } else if (rc == PK_ERR_WAIT_SESSION) {
+        ad->last_tx_outcome = PK_TX_NOT_SENT;
     } else if (rc == PK_ERR_UNKNOWN) {
         ad->last_tx_outcome = PK_TX_SENT_UNKNOWN;
         ad->in_flight = false;

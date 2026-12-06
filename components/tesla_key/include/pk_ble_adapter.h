@@ -51,6 +51,10 @@ typedef struct {
      * Do not call SDK StartSession to "fix" a missing session here.
      */
     bool (*has_session)(void *ctx, int vehicle_slot, pk_domain_t domain);
+    /* Optional on-demand domain session permission (e.g., Infotainment
+     * after VCSEC is already valid). When NULL or false, a missing domain
+     * session fails closed with PK_ERR_NOT_WIRED / PK_TX_NOT_SENT. */
+    bool (*can_handshake_on_demand)(void *ctx, int vehicle_slot, pk_domain_t domain);
     void *session_ctx;
 
     /* Clock for deadline checks when the app watermark is not passed in.

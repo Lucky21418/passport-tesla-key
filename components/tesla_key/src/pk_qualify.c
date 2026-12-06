@@ -156,7 +156,7 @@ bool pk_app_request_qualification(pk_app_t *app, bool wake, bool user_selected_w
                                        wake ? PK_DOMAIN_VCSEC : PK_DOMAIN_INFOTAINMENT,
                                        p->action, p->deadline);
         pk_tx_outcome_t outcome = pk_app_note_send(app, rc);
-        if (rc != PK_OK) {
+        if (rc != PK_OK && rc != PK_ERR_WAIT_SESSION) {
             pk_ble_release_in_flight(app);
             app->has_pending = false;
             pk_app_set_busy(app, false);

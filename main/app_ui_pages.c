@@ -190,13 +190,19 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
     }
 
     if (!app->connected) {
+        bool connecting = app->reconnect.active;
         build_glance_card(body, y, 66, APP_ICON_BT_OFF, false,
-                          "请先重连",
-                          (msg && msg[0]) ? msg : "单击●重连，不排队补发");
+                          connecting ? "正在连接" : "请先重连",
+                          (msg && msg[0]) ? msg
+                                          : (connecting ? pk_copy(PK_MSG_RECONNECT_RUNNING)
+                                                        : "单击●重连，不排队补发"));
         y += 71;
         build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "请先重连");
         y += zh + gap;
-        build_zone_card(body, y, zh, true, false, false, "重新连接", NULL, "单击 ●");
+        build_zone_card(body, y, zh, true, false, false,
+                        connecting ? "正在连接" : "重新连接",
+                        NULL,
+                        connecting ? "请等待" : "单击 ●");
         y += zh + gap;
         build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "请先重连");
         return;

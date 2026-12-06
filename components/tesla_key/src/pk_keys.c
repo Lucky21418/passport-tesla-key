@@ -127,7 +127,7 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
         } else if (app->focus == PK_SETTING_PORT) {
             /* STITCH C06: open in-page OPEN/CLOSE selector (initially unset, 0 writes, no wake). */
             app->horn_confirm_armed = false;
-            pk_app_begin_editor(app, PK_SETTING_PORT);
+            (void)pk_app_activate_setting(app, PK_SETTING_PORT);
         } else if (setting_is_dangerous(app->focus)) {
             /* A short tap must not open a closure, charge port, or honk.
              * For horn (STITCH C07), short tap arms confirmation for a new 1.2s hold. */
@@ -460,6 +460,22 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
         return false;
     }
 
+    if (app->vehicle == PK_VEHICLE_NONE) {
+        app->side.active = true;
+        app->side.key = key;
+        app->side.at = t;
+        app->side.consumed = true;
+        pk_app_set_msg(app, PK_MSG_NO_TARGET);
+        return false;
+    }
+    if (!app->connected) {
+        app->side.active = true;
+        app->side.key = key;
+        app->side.at = t;
+        app->side.consumed = true;
+        pk_app_set_msg(app, PK_MSG_RECONNECT_FIRST);
+        return false;
+    }
     action = (key == PK_KEY_UP) ? PK_ACTION_FRUNK_OPEN : PK_ACTION_TRUNK_MOVE;
     app->side.active = true;
     app->side.key = key;
