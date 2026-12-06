@@ -372,6 +372,22 @@ bool pk_side_press(pk_app_t *app, pk_key_id_t key, pk_ms_t t)
         return false;
     }
 
+    if (app->vehicle == PK_VEHICLE_NONE) {
+        app->side.active = true;
+        app->side.key = key;
+        app->side.at = t;
+        app->side.consumed = true;
+        pk_app_set_msg(app, PK_MSG_NO_TARGET);
+        return false;
+    }
+    if (!app->connected) {
+        app->side.active = true;
+        app->side.key = key;
+        app->side.at = t;
+        app->side.consumed = true;
+        pk_app_set_msg(app, PK_MSG_RECONNECT_FIRST);
+        return false;
+    }
     action = (key == PK_KEY_UP) ? PK_ACTION_FRUNK_OPEN : PK_ACTION_TRUNK_MOVE;
     app->side.active = true;
     app->side.key = key;

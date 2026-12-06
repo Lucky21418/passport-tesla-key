@@ -753,43 +753,71 @@ int main(void)
         check(ok_notsent && ok_partial,
               "B2", "Chunk-0 fail -> NotSent; chunk-1 fail -> SentUnknown/PK_ERR_UNKNOWN + session drop");
 
-        /* B3: flush_waiting_session_txn failure notifies orchestration (no hanging pending!) */
-        setup_connected_slot0(23u, false); /* connected, NO VCSEC session yet */
+        /* B3: VCSEC cannot queue before VCSEC session; Infotainment on-demand
+         * flush failure notifies orchestration with exact SentUnknown/NotSent */
+        setup_connected_slot0(23u, false); /* GATT up, NO VCSEC session yet */
         g_app.now = g_now_ms;
         pk_intent_t lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
-        bool committed = pk_app_commit(&g_app, &lock_in, g_now_ms);
-        bool queued_wait = committed && g_app.has_pending && s_wire_txns[0].waiting_session;
-        /* Now deliver valid SessionInfo, while chunk 2 of flush fails -> SentUnknown */
-        g_gatt_mode = GATT_MODE_FAIL_SECOND_CHUNK;
-        g_gatt_chunk_idx_in_call = 0;
+        bool vcsec_rejected_pre_session = !pk_app_commit(&g_app, &lock_in, g_now_ms) &&
+                                          !g_app.connected && !g_app.has_pending &&
+                                          !g_app.busy && !s_wire_txns[0].waiting_session &&
+                                          g_app.message == PK_MSG_RECONNECT_FIRST;
+        /* Now establish VCSEC session, then queue an on-demand Infotainment
+         * command (climate) while Infotainment session is not yet valid */
         uint8_t si_wire[256];
-        uint8_t ep[16] = { 9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9 };
+        uint8_t ep_v[16] = { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 };
         size_t slen = build_session_info_frame(
             si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
             s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            port_slot_keys(0)->pubkey, ep_v, 1, 100, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        s_wire_txns[0].active = false;
+        g_app.page = PK_PAGE_SETTINGS;
+        g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
+        g_app.caps.climate_on = PK_CAP_NO;
+        bool committed = pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        bool queued_wait = committed && g_app.has_pending && s_wire_txns[1].waiting_session &&
+                           g_app.last_tx_outcome == PK_TX_NOT_SENT &&
+                           g_ble.last_tx_outcome == PK_TX_NOT_SENT &&
+                           g_app.message != PK_MSG_SENT_WAIT;
+        /* Now deliver valid Infotainment SessionInfo, while chunk 2 of flush fails -> SentUnknown */
+        g_gatt_mode = GATT_MODE_FAIL_SECOND_CHUNK;
+        g_gatt_chunk_idx_in_call = 0;
+        uint8_t ep[16] = { 9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9 };
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
             port_slot_keys(0)->pubkey, ep, 1, 100, false, 0, NULL);
         inject_rx_wire(si_wire, slen);
         bool notified_unknown = (!g_app.has_pending && !g_app.busy &&
                                  g_app.last_tx_outcome == PK_TX_SENT_UNKNOWN &&
-                                 g_app.message == PK_MSG_LOCK_UNCONFIRMED);
+                                 g_app.message == PK_MSG_CMD_UNCONFIRMED);
 
         /* Also test flush failure on RNG error -> PK_TX_NOT_SENT + notified */
         setup_connected_slot0(247u, false);
-        g_app.now = g_now_ms;
-        lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
-        (void)pk_app_commit(&g_app, &lock_in, g_now_ms);
-        pk_test_set_rng_fail(true);
         slen = build_session_info_frame(
             si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
             s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            port_slot_keys(0)->pubkey, ep_v, 2, 100, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        s_wire_txns[0].active = false;
+        g_app.now = g_now_ms;
+        g_app.page = PK_PAGE_SETTINGS;
+        g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
+        g_app.caps.climate_on = PK_CAP_NO;
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        pk_test_set_rng_fail(true);
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
             port_slot_keys(0)->pubkey, ep, 2, 101, false, 0, NULL);
         inject_rx_wire(si_wire, slen);
         pk_test_set_rng_fail(false);
         bool notified_notsent = (!g_app.has_pending && !g_app.busy &&
                                  g_app.last_tx_outcome == PK_TX_NOT_SENT &&
                                  g_app.message == PK_MSG_CANCELLED);
-        check(queued_wait && notified_unknown && notified_notsent,
-              "B3", "flush_waiting_session_txn failure notifies orchestration with exact SentUnknown/NotSent");
+        check(vcsec_rejected_pre_session && queued_wait && notified_unknown && notified_notsent,
+              "B3", "pre-session VCSEC rejected; Infotainment flush failure notifies exact SentUnknown/NotSent");
     }
 
     /* ----------------------------------------------------------------------
@@ -1172,15 +1200,12 @@ int main(void)
         VCSEC_FromVCSECMessage fm;
         CarServer_Response cr;
 
-        /* L1: Legacy VCSEC VehicleStatus(LOCKED+ASLEEP) is display-only.
-         * D07: the send gate is "not a known motion tendency". Legacy must
-         * not change that gate, must not set vcsec_status_valid, and must
-         * not move primary off LOCK. Connect must not set adapter_verified. */
-        setup_connected_slot0(247u, false); /* unsigned probe path */
-        bool unlock_before = pk_app_can_vcsec_unlock(&g_app);
-        pk_action_t primary_before = pk_app_primary(&g_app);
-        check(!g_app.caps.adapter_verified && primary_before == PK_ACTION_VCSEC_GET_STATUS_ONCE,
-              "L1", "connect alone does not verify the adapter or select UNLOCK");
+        /* L1: Without VCSEC session, GATT connect alone does NOT set connected
+         * or send an unsigned probe; with VCSEC session, a Legacy plaintext
+         * VCSEC VehicleStatus reply is display-only and never sets vcsec_status_valid. */
+        setup_connected_slot0(247u, false);
+        bool pre_session_unconnected = (!g_app.connected && !g_app.caps.adapter_verified &&
+                                        g_app.message != PK_MSG_ALREADY_CONNECTED);
         pk_ble_frame_t probe = {
             .domain = PK_DOMAIN_VCSEC,
             .action = PK_ACTION_VCSEC_GET_STATUS_ONCE,
@@ -1188,6 +1213,18 @@ int main(void)
             .scope = pk_app_scope(&g_app),
             .deadline = g_now_ms + 3000u,
         };
+        pk_err_t pre_probe_rc = g_app.hal.ble->send_once(g_app.hal.ble_ctx, &probe);
+        check(pre_session_unconnected && pre_probe_rc == PK_ERR_NOT_WIRED &&
+              g_ble.last_tx_outcome == PK_TX_NOT_SENT && !s_wire_txns[0].active,
+              "L1", "connect alone does not set connected or send an unsigned probe");
+
+        /* Establish VCSEC session and send a signed status query; inject Legacy plaintext reply */
+        setup_connected_slot0(247u, true);
+        bool unlock_before = pk_app_can_vcsec_unlock(&g_app);
+        pk_action_t primary_before = pk_app_primary(&g_app);
+        probe.txn_id = 502;
+        probe.scope = pk_app_scope(&g_app);
+        probe.deadline = g_now_ms + 3000u;
         (void)g_app.hal.ble->send_once(g_app.hal.ble_ctx, &probe);
         memset(&fm, 0, sizeof(fm));
         fm.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
@@ -1541,38 +1578,42 @@ int main(void)
                                                     missing) == NULL;
 
         setup_connected_slot0(247u, false);
-        g_app.now = g_now_ms;
-        lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
-        (void)pk_app_commit(&g_app, &lock_in, g_now_ms);
-        flush_noted = s_wire_txns[0].active && s_wire_txns[0].waiting_session &&
-                      s_wire_txns[0].req_id[0] == 0;
         memset(ep_v, 4, sizeof(ep_v));
         slen = build_session_info_frame(
             si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
             s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
             port_slot_keys(0)->pubkey, ep_v, 11, 700, false, 0, NULL);
         inject_rx_wire(si_wire, slen);
-        dom = pk_session_rx_window(&s_session, PK_PROTO_DOMAIN_VEHICLE_SECURITY);
-        mine = pk_session_rx_window_for_req(&s_session, PK_PROTO_DOMAIN_VEHICLE_SECURITY,
-                                            s_wire_txns[0].req_id);
-        flush_noted = flush_noted && slen > 0 && s_wire_txns[0].active &&
-                      !s_wire_txns[0].waiting_session &&
-                      s_wire_txns[0].req_id[0] ==
+        s_wire_txns[0].active = false;
+        g_app.now = g_now_ms;
+        g_app.page = PK_PAGE_SETTINGS;
+        g_app.caps.action[PK_ACTION_CLIMATE_ON] = PK_CAP_YES;
+        g_app.caps.climate_on = PK_CAP_NO;
+        (void)pk_app_activate_setting(&g_app, PK_SETTING_CLIMATE);
+        flush_noted = s_wire_txns[1].active && s_wire_txns[1].waiting_session &&
+                      s_wire_txns[1].req_id[0] == 0 &&
+                      g_ble.last_tx_outcome == PK_TX_NOT_SENT;
+        memset(ep_i, 5, sizeof(ep_i));
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
+            port_slot_keys(0)->pubkey, ep_i, 21, 700, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        dom = pk_session_rx_window(&s_session, PK_PROTO_DOMAIN_INFOTAINMENT);
+        mine = pk_session_rx_window_for_req(&s_session, PK_PROTO_DOMAIN_INFOTAINMENT,
+                                            s_wire_txns[1].req_id);
+        flush_noted = flush_noted && slen > 0 && s_wire_txns[1].active &&
+                      !s_wire_txns[1].waiting_session &&
+                      s_wire_txns[1].req_id[0] ==
                           (uint8_t)Signatures_SignatureType_SIGNATURE_TYPE_AES_GCM_PERSONALIZED &&
                       mine != NULL && dom != NULL && mine != dom;
 
         setup_connected_slot0(247u, false);
         memset(ep_v, 7, sizeof(ep_v));
-        memset(ep_i, 8, sizeof(ep_i));
         slen = build_session_info_frame(
             si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
             s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
             port_slot_keys(0)->pubkey, ep_v, 12, 800, false, 0, NULL);
-        inject_rx_wire(si_wire, slen);
-        slen = build_session_info_frame(
-            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
-            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
-            port_slot_keys(0)->pubkey, ep_i, 21, 900, false, 0, NULL);
         inject_rx_wire(si_wire, slen);
         dom = pk_session_rx_window(&s_session, PK_PROTO_DOMAIN_VEHICLE_SECURITY);
         mine = pk_session_rx_window_for_req(&s_session, PK_PROTO_DOMAIN_VEHICLE_SECURITY,
@@ -1844,6 +1885,202 @@ int main(void)
 
         check(asleep_stays_vcsec && unknown_stays_vcsec,
               "N21", "asleep/unknown status open with no Infotainment session stays on VCSEC (no wake, no GetVehicleData, no Infotainment SessionInfo)");
+    }
+
+    /* N22: Connect-ready gating contract (Official Basic):
+     * 1. GATT + CCCD + MTU ready without VCSEC session keeps connected=false,
+     *    never sets PK_MSG_ALREADY_CONNECTED, rejects ● and ▲/▼ visibly without
+     *    entering waiting_session or busy, and radio_has_session checks sess->valid.
+     * 2. Infotainment handshake alone (if any) never sets connected=true.
+     * 3. VCSEC SessionInfo sets connected=true + PK_MSG_ALREADY_CONNECTED without
+     *    Infotainment, and starts signed background status probe (!busy).
+     * 4. Pressing ● before probe reply preempts probe with signed GET_STATUS_ONCE
+     *    (never PK_ERR_BUSY / unsigned dead-end), and authenticated VehicleStatus
+     *    updates pk_app_primary to UNLOCK/LOCK.
+     * 5. Holding ▲ (FRUNK_OPEN) right after VCSEC ready triggers on-demand
+     *    Infotainment handshake with PK_TX_NOT_SENT (not PK_TX_DELIVERED) until
+     *    SessionInfo completes, then flushes DriveState and replays FRUNK_OPEN.
+     * 6. Reconnect with surviving ks->vcsec.valid sets connected=true and starts
+     *    signed status probe immediately. */
+    {
+        uint8_t si_wire[256], plain[128], wire[512];
+        uint8_t ep_v[16] = { 11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11 };
+        uint8_t ep_i[16] = { 12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12 };
+        pk_proto_key_slot_t *ks;
+        size_t slen, plen, wlen;
+        VCSEC_FromVCSECMessage vm;
+        CarServer_Response cr;
+        pb_ostream_t os;
+
+        /* 1. GATT up, no VCSEC session */
+        setup_connected_slot0(247u, false);
+        ks = port_slot_keys(0);
+        g_app.page = PK_PAGE_MAIN;
+        g_app.awake = true;
+        g_app.now = g_now_ms;
+        bool gatt_only_unconnected = !g_app.connected &&
+                                     g_app.message != PK_MSG_ALREADY_CONNECTED &&
+                                     g_app.message != PK_MSG_RECONNECTED &&
+                                     !radio_has_session(NULL, 0, PK_DOMAIN_VCSEC) &&
+                                     !radio_has_session(NULL, 0, PK_DOMAIN_INFOTAINMENT);
+        int writes_before_keys = g_gatt_write_calls;
+        /* Press ● on MAIN while !connected -> visible rejection, no busy/waiting_session */
+        (void)pk_app_button_edge(&g_app, g_now_ms + 10u, PK_KEY_DOT, PK_EDGE_PRESS);
+        bool dot_press_rejected = !g_app.connected && !g_app.busy && !g_app.has_pending &&
+                                  !s_wire_txns[0].waiting_session &&
+                                  g_app.message == PK_MSG_RECONNECT_FIRST;
+        (void)pk_app_button_edge(&g_app, g_now_ms + 60u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        /* Press ▲ (frunk) on MAIN while !connected -> immediate visible rejection */
+        bool side_accepted = pk_side_press(&g_app, PK_KEY_UP, g_now_ms + 70u);
+        bool side_rejected = !side_accepted && !g_app.busy && !g_app.has_pending &&
+                             g_app.message == PK_MSG_RECONNECT_FIRST;
+        pk_side_release(&g_app, PK_KEY_UP, g_now_ms + 120u);
+        /* Direct send_once when !sess->valid never reports PK_OK or PK_TX_DELIVERED */
+        pk_ble_frame_t vcsec_fr = {
+            .domain = PK_DOMAIN_VCSEC,
+            .action = PK_ACTION_LOCK,
+            .txn_id = 701u,
+            .scope = pk_app_scope(&g_app),
+            .deadline = g_now_ms + 3000u,
+        };
+        pk_err_t direct_vcsec_rc = g_app.hal.ble->send_once(g_app.hal.ble_ctx, &vcsec_fr);
+        bool no_false_send = (direct_vcsec_rc == PK_ERR_NOT_WIRED) &&
+                             (g_ble.last_tx_outcome == PK_TX_NOT_SENT) &&
+                             (g_gatt_write_calls == writes_before_keys);
+        check(gatt_only_unconnected && dot_press_rejected && side_rejected && no_false_send,
+              "N22.1", "GATT without VCSEC session keeps connected=false, rejects keys visibly, never claims delivered");
+
+        /* 2. Infotainment SessionInfo without VCSEC never sets connected=true */
+        request_session_if_idle(0, PK_PROTO_DOMAIN_INFOTAINMENT);
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
+            ks->pubkey, ep_i, 1, 100, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        check(ks->infotainment.valid && !ks->vcsec.valid && !g_app.connected &&
+              g_app.message != PK_MSG_ALREADY_CONNECTED,
+              "N22.2", "Infotainment session alone never marks app connected");
+
+        /* 3. VCSEC SessionInfo sets connected=true + PK_MSG_ALREADY_CONNECTED and starts signed probe */
+        setup_connected_slot0(247u, false);
+        ks = port_slot_keys(0);
+        g_app.page = PK_PAGE_MAIN;
+        g_app.awake = true;
+        int writes_before_si = g_gatt_write_calls;
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            ks->pubkey, ep_v, 10, 500, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        bool vcsec_ready_now = g_app.connected && ks->vcsec.valid && !ks->infotainment.valid &&
+                               g_app.message == PK_MSG_ALREADY_CONNECTED &&
+                               radio_has_session(NULL, 0, PK_DOMAIN_VCSEC) &&
+                               !radio_has_session(NULL, 0, PK_DOMAIN_INFOTAINMENT) &&
+                               !g_app.busy && !g_app.has_pending &&
+                               s_wire_txns[0].active && s_wire_txns[0].txn_id == 0u &&
+                               s_wire_txns[0].action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
+                               g_gatt_write_calls == writes_before_si + 1;
+        check(vcsec_ready_now,
+              "N22.3", "VCSEC session alone sets connected + PK_MSG_ALREADY_CONNECTED and starts signed probe (!busy)");
+
+        /* 4a. Pressing ● before probe reply preempts probe with signed GET_STATUS_ONCE */
+        pk_intent_t dot_intent = pk_app_make_intent(&g_app, pk_app_primary(&g_app));
+        bool dot_committed = pk_app_commit(&g_app, &dot_intent, g_now_ms);
+        bool dot_signed_ok = dot_committed && g_app.has_pending &&
+                             g_app.pending.action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
+                             s_wire_txns[0].active && s_wire_txns[0].txn_id == g_app.pending.id &&
+                             g_app.last_tx_outcome == PK_TX_DELIVERED;
+        memset(&vm, 0, sizeof(vm));
+        vm.which_sub_message = VCSEC_FromVCSECMessage_vehicleStatus_tag;
+        vm.sub_message.vehicleStatus.vehicleLockState = VCSEC_VehicleLockState_E_VEHICLELOCKSTATE_LOCKED;
+        vm.sub_message.vehicleStatus.vehicleSleepStatus = VCSEC_VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE;
+        os = pb_ostream_from_buffer(plain, sizeof(plain));
+        pb_encode(&os, VCSEC_FromVCSECMessage_fields, &vm);
+        plen = os.bytes_written;
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   plain, plen, &ks->vcsec, s_wire_txns[0].req_id,
+                                   true, 0u, false, 0);
+        inject_rx_wire(wire, wlen);
+        check(dot_signed_ok && !g_app.has_pending && !g_app.busy &&
+              g_app.vcsec_status_valid && g_app.vcsec_lock_state == PK_LOCK_READ_LOCKED &&
+              pk_app_primary(&g_app) == PK_ACTION_UNLOCK,
+              "N22.4a", "Clicking primary before probe reply sends signed GET_STATUS_ONCE and updates lock to UNLOCK");
+
+        /* 4b. Background probe reply without pressing ● also updates lock state */
+        setup_connected_slot0(247u, false);
+        ks = port_slot_keys(0);
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            ks->pubkey, ep_v, 11, 500, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+                                   s_wire_txns[0].routing_addr, s_wire_txns[0].uuid,
+                                   plain, plen, &ks->vcsec, s_wire_txns[0].req_id,
+                                   true, 0u, false, 0);
+        inject_rx_wire(wire, wlen);
+        check(g_app.connected && !g_app.busy && g_app.vcsec_status_valid &&
+              g_app.vcsec_lock_state == PK_LOCK_READ_LOCKED &&
+              pk_app_primary(&g_app) == PK_ACTION_UNLOCK,
+              "N22.4b", "Background probe reply updates vcsec_status_valid without busy and switches primary to UNLOCK");
+
+        /* 5. Holding ▲ (FRUNK_OPEN) right after VCSEC ready: Infotainment
+         *    handshakes on demand with PK_TX_NOT_SENT until SessionInfo arrives */
+        setup_connected_slot0(247u, false);
+        ks = port_slot_keys(0);
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            ks->pubkey, ep_v, 12, 500, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        g_app.page = PK_PAGE_MAIN;
+        g_app.awake = true;
+        pk_intent_t frunk_in = pk_app_make_intent(&g_app, PK_ACTION_FRUNK_OPEN);
+        bool frunk_started = pk_app_commit(&g_app, &frunk_in, g_app.now);
+        bool qual_waiting_honest = frunk_started && g_app.has_deferred &&
+                                   g_app.has_pending &&
+                                   g_app.pending.kind == PK_PENDING_QUALIFICATION &&
+                                   s_wire_txns[1].waiting_session &&
+                                   g_app.last_tx_outcome == PK_TX_NOT_SENT &&
+                                   g_ble.last_tx_outcome == PK_TX_NOT_SENT &&
+                                   g_app.message != PK_MSG_SENT_WAIT;
+        slen = build_session_info_frame(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
+            ks->pubkey, ep_i, 20, 600, false, 0, NULL);
+        inject_rx_wire(si_wire, slen);
+        bool qual_flushed = !s_wire_txns[1].waiting_session && s_wire_txns[1].active &&
+                            g_app.last_tx_outcome == PK_TX_DELIVERED;
+        memset(&cr, 0, sizeof(cr));
+        cr.which_response_msg = CarServer_Response_vehicleData_tag;
+        cr.response_msg.vehicleData.has_drive_state = true;
+        cr.response_msg.vehicleData.drive_state.has_shift_state = true;
+        cr.response_msg.vehicleData.drive_state.shift_state.which_type = CarServer_ShiftState_P_tag;
+        cr.response_msg.vehicleData.drive_state.which_optional_speed = CarServer_DriveState_speed_tag;
+        cr.response_msg.vehicleData.drive_state.optional_speed.speed = 0;
+        os = pb_ostream_from_buffer(plain, sizeof(plain));
+        pb_encode(&os, CarServer_Response_fields, &cr);
+        wlen = build_routable_resp(wire, sizeof(wire), PK_PROTO_DOMAIN_INFOTAINMENT,
+                                   s_wire_txns[1].routing_addr, s_wire_txns[1].uuid,
+                                   plain, os.bytes_written, &ks->infotainment, s_wire_txns[1].req_id,
+                                   true, 0u, false, 0);
+        inject_rx_wire(wire, wlen);
+        bool frunk_replayed = g_app.has_pending && g_app.pending.kind == PK_PENDING_COMMAND &&
+                              g_app.pending.action == PK_ACTION_FRUNK_OPEN &&
+                              g_app.message == PK_MSG_SENT_WAIT;
+        check(qual_waiting_honest && qual_flushed && frunk_replayed,
+              "N22.5", "FRUNK after VCSEC ready handshakes Infotainment honestly (NotSent while waiting) and replays");
+
+        /* 6. Reconnect with surviving ks->vcsec.valid restores connected=true + probe */
+        simulate_ble_disconnect();
+        bool disc_ok = !g_app.connected && ks->vcsec.valid;
+        simulate_ble_connect_ready(0, 247u);
+        check(disc_ok && g_app.connected && g_app.message == PK_MSG_ALREADY_CONNECTED &&
+              !g_app.busy && s_wire_txns[0].active &&
+              s_wire_txns[0].action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
+              s_wire_txns[0].txn_id == 0u,
+              "N22.6", "Reconnect with surviving VCSEC session sets connected + PK_MSG_ALREADY_CONNECTED and starts probe");
     }
 
     printf("\nSUMMARY: %d PASS, %d FAIL (total %d)\n", g_pass, g_fail, g_pass + g_fail);

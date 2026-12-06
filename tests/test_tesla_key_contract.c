@@ -857,7 +857,7 @@ static void test_stable_branch_five_pillars(void)
     expect(!app.has_pending && app.message == PK_MSG_LOCK_UNCONFIRMED,
            "LOCK drop ends unconfirmed and does not start a relay");
     pk_app_set_connected(&app, true);
-    expect(!app.has_pending && app.message == PK_MSG_RECONNECTED,
+    expect(!app.has_pending && app.message == PK_MSG_ALREADY_CONNECTED,
            "reconnect does not commit a second LOCK");
     pk_app_exit_wait(&app);
 

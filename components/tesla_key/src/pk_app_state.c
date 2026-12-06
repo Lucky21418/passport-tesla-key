@@ -252,7 +252,7 @@ void pk_app_set_connected(pk_app_t *app, bool connected)
         if (app->page == PK_PAGE_OFFLINE) {
             app->page = PK_PAGE_MAIN; /* reconnect flow completed */
         }
-        pk_app_set_msg(app, PK_MSG_RECONNECTED);
+        pk_app_set_msg(app, PK_MSG_ALREADY_CONNECTED);
         return;
     }
     pk_proto_aes128_gcm_clear_cache();

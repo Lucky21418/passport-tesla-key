@@ -43,6 +43,7 @@ typedef enum {
     PK_ERR_INVALID,
     PK_ERR_NOT_WIRED,     /* hardware or SDK port is not attached; not a vehicle result */
     PK_ERR_BLOCKED,       /* guard / management / qualification blocked */
+    PK_ERR_WAIT_SESSION,  /* waiting for on-demand domain session; not delivered */
     PK_ERR_UNKNOWN
 } pk_err_t;
 

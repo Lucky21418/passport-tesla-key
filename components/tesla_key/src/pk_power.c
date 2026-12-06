@@ -318,7 +318,7 @@ bool pk_app_reconnect_attempt(pk_app_t *app, bool result)
         pk_app_set_connected(app, true);
         r->active = false;
         app->page = PK_PAGE_MAIN;
-        pk_app_set_msg(app, PK_MSG_RECONNECTED);
+        pk_app_set_msg(app, PK_MSG_ALREADY_CONNECTED);
         return true;
     }
     if (r->attempt >= r->max_attempts) {
