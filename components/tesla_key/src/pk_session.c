@@ -173,8 +173,9 @@ bool pk_session_passive_auth_unmatched(const pk_session_ctx_t *ctx,
     return true;
 }
 
-bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
-                      pk_proto_session_t *sess)
+bool pk_session_apply_ex(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
+                         pk_proto_session_t *sess,
+                         int *info_status_out, int *fail_reason_out)
 {
     const uint8_t *challenge;
     pk_session_ref_t *hs;
@@ -185,6 +186,12 @@ bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
     uint32_t prev_epoch_gen;
     int idx;
 
+    if (info_status_out) {
+        *info_status_out = 0;
+    }
+    if (fail_reason_out) {
+        *fail_reason_out = PK_SESSION_FAIL_CORRELATION;
+    }
     if (!ctx || !in || !sess || !in->vin || !in->privkey || !in->rmsg) {
         return false;
     }
@@ -193,6 +200,9 @@ bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
         return false;
     }
     if (!in->rmsg->has_session_info || !in->rmsg->has_session_info_tag) {
+        if (fail_reason_out) {
+            *fail_reason_out = PK_SESSION_FAIL_NO_TAG;
+        }
         return false;
     }
 
@@ -247,7 +257,7 @@ bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
         .tag_len = in->rmsg->session_info_tag_len,
         .now_ms  = in->session_now_ms,
     };
-    if (!pk_proto_session_apply_info(sess, &apply)) {
+    if (!pk_proto_session_apply_info_ex(sess, &apply, info_status_out, fail_reason_out)) {
         /* Failed SessionInfo MUST NOT consume handshake or pollute pending state */
         return false;
     }
@@ -270,7 +280,16 @@ bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
             ctx->signed_request[idx].valid = false;
         }
     }
+    if (fail_reason_out) {
+        *fail_reason_out = PK_SESSION_FAIL_NONE;
+    }
     return true;
+}
+
+bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
+                      pk_proto_session_t *sess)
+{
+    return pk_session_apply_ex(ctx, in, sess, NULL, NULL);
 }
 
 bool pk_session_accept_rx(const pk_session_ctx_t *ctx,

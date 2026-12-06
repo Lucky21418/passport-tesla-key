@@ -486,6 +486,10 @@ bool pk_proto_session_info_tag_compute(const uint8_t session_key[16],
                                        uint8_t tag_out[32]);
 bool pk_proto_session_apply_info(pk_proto_session_t *sess,
                                  const pk_proto_session_apply_t *in);
+bool pk_proto_session_apply_info_ex(pk_proto_session_t *sess,
+                                    const pk_proto_session_apply_t *in,
+                                    int *info_status_out,
+                                    int *fail_reason_out);
 
 /* Inner payload encoders (official nanopb) */
 size_t pk_proto_encode_vcsec_rke(pk_proto_rke_action_t rke, uint8_t *out, size_t cap);

@@ -65,6 +65,11 @@ typedef struct {
 
     /* Current ATT MTU if the radio knows it. Optional; false => fallback. */
     bool (*get_mtu)(void *ctx, uint16_t *out);
+
+    /* Optional: hand over an already-connected & VCSEC-authenticated
+     * PK_VEHICLE_PAIR_CANDIDATE link to a newly saved vehicle slot when no
+     * prior active car existed. Returns PK_OK only if promoted intact. */
+    pk_err_t (*promote_candidate)(void *ctx, int new_slot);
 } pk_ble_radio_t;
 
 typedef struct {
@@ -89,6 +94,10 @@ const pk_ble_transport_t *pk_ble_adapter_transport(void);
 
 /* Fill app->hal.ble / ble_ctx only; other HAL ports are left untouched. */
 void pk_ble_adapter_attach(pk_app_t *app, pk_ble_adapter_t *ad);
+
+/* Promote an already-connected candidate link to new_slot without tearing
+ * down BLE. Fails closed with PK_ERR_NOT_WIRED if unsupported or not ready. */
+pk_err_t pk_ble_adapter_promote_candidate(pk_app_t *app, int new_slot);
 
 #ifdef __cplusplus
 }

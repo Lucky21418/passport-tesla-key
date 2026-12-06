@@ -121,9 +121,18 @@ void port_rx_buf_release(int idx)
     }
 }
 
+static uint8_t g_last_diag_type = 0;
+static uint8_t g_last_diag_dom = 0;
+static uint8_t g_last_diag_action = 0;
+static int g_last_diag_code = 0;
+static int g_last_diag_aux = 0;
 void diag_event(uint8_t type, uint8_t domain, uint8_t action, int code, int aux)
 {
-    (void)type; (void)domain; (void)action; (void)code; (void)aux;
+    g_last_diag_type = type;
+    g_last_diag_dom = domain;
+    g_last_diag_action = action;
+    g_last_diag_code = code;
+    g_last_diag_aux = aux;
 }
 void diag_raw(uint8_t dir, uint8_t domain, uint8_t action, const uint8_t *data, size_t len)
 {
@@ -235,7 +244,8 @@ int ble_gap_disc_cancel(void) { g_disc_active = false; return 0; }
 int ble_gap_disc_active(void) { return g_disc_active ? 1 : 0; }
 int ble_gap_connect(uint8_t o, const ble_addr_t *pa, int32_t d, const void *cp, ble_gap_event_fn *cb, void *a)
 { (void)o; (void)pa; (void)d; (void)cp; (void)cb; (void)a; return 0; }
-int ble_gap_terminate(uint16_t ch, uint8_t r) { (void)ch; (void)r; return 0; }
+static int g_ble_terminate_calls = 0;
+int ble_gap_terminate(uint16_t ch, uint8_t r) { (void)ch; (void)r; g_ble_terminate_calls++; return 0; }
 int ble_gap_update_params(uint16_t ch, const struct ble_gap_upd_params *p) { (void)ch; (void)p; return 0; }
 int ble_gap_conn_rssi(uint16_t ch, int8_t *out) { (void)ch; if (out) *out = -55; return 0; }
 static int g_mtu_exchange_calls;
@@ -558,6 +568,12 @@ static void setup_connected_slot0(uint16_t mtu, bool establish_sessions)
     g_gatt_mode = GATT_MODE_AUTO_ACK;
     g_gatt_write_calls = 0;
     g_gatt_chunk_idx_in_call = 0;
+    g_ble_terminate_calls = 0;
+    g_last_diag_type = 0;
+    g_last_diag_dom = 0;
+    g_last_diag_action = 0;
+    g_last_diag_code = 0;
+    g_last_diag_aux = 0;
     g_ev_q_head = 0;
     g_ev_q_count = 0;
     memset(g_rx_pool_used, 0, sizeof(g_rx_pool_used));
@@ -612,6 +628,141 @@ static void setup_connected_slot0(uint16_t mtu, bool establish_sessions)
         g_ble.in_flight = false;
         g_gatt_write_calls = 0;
     }
+}
+
+typedef struct {
+    int target_slot;
+    bool has_pending;
+    bool has_live;
+    bool move_cand_key;
+    pk_proto_key_slot_t pending_key;
+    pk_store_image_t pending_img;
+    pk_store_image_t live_img;
+} mock_pair_nvs_t;
+
+static pk_err_t mock_pair_nvs_prepare(void *ctx, const void *image, size_t len)
+{
+    mock_pair_nvs_t *st = (mock_pair_nvs_t *)ctx;
+    pk_proto_key_slot_t *cand = port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE);
+    if (!st || !image || len < sizeof(pk_store_image_t)) {
+        return PK_ERR_INVALID;
+    }
+    memcpy(&st->pending_img, image, sizeof(st->pending_img));
+    st->move_cand_key = (cand && cand->has_keypair &&
+                         st->target_slot >= 0 && st->target_slot < PK_MAX_VEHICLES &&
+                         st->pending_img.vehicles[st->target_slot].used);
+    if (st->move_cand_key) {
+        st->pending_img.vehicles[st->target_slot].key_valid = true;
+        st->pending_key = *cand;
+    }
+    st->has_pending = true;
+    return PK_OK;
+}
+
+static pk_err_t mock_pair_nvs_commit(void *ctx)
+{
+    mock_pair_nvs_t *st = (mock_pair_nvs_t *)ctx;
+    pk_proto_key_slot_t *cand = port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE);
+    pk_proto_key_slot_t *dst;
+    if (!st || !st->has_pending) {
+        return PK_ERR_INVALID;
+    }
+    if (st->move_cand_key) {
+        dst = port_slot_keys(st->target_slot);
+        if (!dst) {
+            return PK_ERR_INVALID;
+        }
+        *dst = st->pending_key;
+        if (cand) {
+            memset(cand, 0, sizeof(*cand));
+        }
+        memset(&st->pending_key, 0, sizeof(st->pending_key));
+        st->move_cand_key = false;
+    }
+    st->live_img = st->pending_img;
+    st->has_live = true;
+    st->has_pending = false;
+    return PK_OK;
+}
+
+static pk_err_t mock_pair_nvs_recover(void *ctx, void *image, size_t len)
+{
+    mock_pair_nvs_t *st = (mock_pair_nvs_t *)ctx;
+    if (!st || !st->has_live || !image || len < sizeof(pk_store_image_t)) {
+        return PK_ERR_INVALID;
+    }
+    memcpy(image, &st->live_img, sizeof(st->live_img));
+    return PK_OK;
+}
+
+static const pk_nvs_port_t g_mock_pair_nvs = {
+    .prepare = mock_pair_nvs_prepare,
+    .commit  = mock_pair_nvs_commit,
+    .recover = mock_pair_nvs_recover,
+};
+
+static size_t build_session_info_frame_status(
+    uint8_t *out, size_t cap,
+    pk_proto_domain_t domain,
+    const char *vin,
+    const uint8_t route[16],
+    const uint8_t challenge_uuid[16],
+    const uint8_t client_pub[65],
+    const uint8_t epoch[16],
+    uint32_t counter, uint32_t clock_time,
+    Signatures_Session_Info_Status status,
+    bool include_tag)
+{
+    Signatures_SessionInfo si = Signatures_SessionInfo_init_zero;
+    uint8_t si_buf[128];
+    uint8_t skey[16];
+    uint8_t tag[32];
+
+    si.counter = counter;
+    si.publicKey.size = 65;
+    memcpy(si.publicKey.bytes, g_veh_pub, 65);
+    memcpy(si.epoch, epoch, 16);
+    si.clock_time = clock_time;
+    si.status = status;
+    pb_ostream_t ss = pb_ostream_from_buffer(si_buf, sizeof(si_buf));
+    if (!pb_encode(&ss, Signatures_SessionInfo_fields, &si)) {
+        return 0;
+    }
+
+    UniversalMessage_RoutableMessage rm = UniversalMessage_RoutableMessage_init_zero;
+    rm.has_to_destination = true;
+    rm.to_destination.which_sub_destination = UniversalMessage_Destination_routing_address_tag;
+    rm.to_destination.sub_destination.routing_address.size = 16;
+    memcpy(rm.to_destination.sub_destination.routing_address.bytes, route, 16);
+    rm.has_from_destination = true;
+    rm.from_destination.which_sub_destination = UniversalMessage_Destination_domain_tag;
+    rm.from_destination.sub_destination.domain = (UniversalMessage_Domain)domain;
+    rm.which_payload = UniversalMessage_RoutableMessage_session_info_tag;
+    rm.payload.session_info.size = (pb_size_t)ss.bytes_written;
+    memcpy(rm.payload.session_info.bytes, si_buf, ss.bytes_written);
+    if (include_tag) {
+        if (!pk_proto_ecdh_derive_session_key(g_veh_priv, client_pub, skey)) {
+            return 0;
+        }
+        pk_proto_session_info_msg_t msg = {
+            .vin = vin,
+            .challenge = challenge_uuid,
+            .challenge_len = 16,
+            .encoded_info = si_buf,
+            .encoded_info_len = ss.bytes_written,
+        };
+        if (!pk_proto_session_info_tag_compute(skey, &msg, tag)) {
+            return 0;
+        }
+        rm.which_sub_sigData = UniversalMessage_RoutableMessage_signature_data_tag;
+        rm.sub_sigData.signature_data.which_sig_type = Signatures_SignatureData_session_info_tag_tag;
+        rm.sub_sigData.signature_data.sig_type.session_info_tag.tag.size = 32;
+        memcpy(rm.sub_sigData.signature_data.sig_type.session_info_tag.tag.bytes, tag, 32);
+    }
+    rm.request_uuid.size = 16;
+    memcpy(rm.request_uuid.bytes, challenge_uuid, 16);
+    pb_ostream_t os = pb_ostream_from_buffer(out, cap);
+    return pb_encode(&os, UniversalMessage_RoutableMessage_fields, &rm) ? os.bytes_written : 0;
 }
 
 int main(void)
@@ -2081,6 +2232,196 @@ int main(void)
               s_wire_txns[0].action == PK_ACTION_VCSEC_GET_STATUS_ONCE &&
               s_wire_txns[0].txn_id == 0u,
               "N22.6", "Reconnect with surviving VCSEC session sets connected + PK_MSG_ALREADY_CONNECTED and starts probe");
+    }
+
+    /* ----------------------------------------------------------------------
+     * SUITE N23: SESSION_FAIL Attribution, Probe Anti-Collision & Candidate Promotion
+     * ---------------------------------------------------------------------- */
+    {
+        uint8_t si_wire[256];
+        uint8_t veh_seed[32];
+        uint8_t ep_v1[16] = { 0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11 };
+        uint8_t ep_v2[16] = { 0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22 };
+        uint8_t ep_i1[16] = { 0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33 };
+        uint8_t ep_v3[16] = { 0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44 };
+        uint8_t ep_v4[16] = { 0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55 };
+        uint8_t ep_i2[16] = { 0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66 };
+        mock_pair_nvs_t mock_nvs;
+        const char *vin2 = "5YJS0000000000000";
+
+        for (int i = 0; i < 32; ++i) veh_seed[i] = (uint8_t)(0x70 + i);
+        g_now_ms = 1000u;
+        g_sem_fail_create = false;
+        g_gatt_mode = GATT_MODE_AUTO_ACK;
+        g_gatt_write_calls = 0;
+        g_gatt_chunk_idx_in_call = 0;
+        g_ble_terminate_calls = 0;
+        g_last_diag_type = 0;
+        g_last_diag_dom = 0;
+        g_last_diag_action = 0;
+        g_last_diag_code = 0;
+        g_last_diag_aux = 0;
+        g_ev_q_head = 0;
+        g_ev_q_count = 0;
+        memset(g_rx_pool_used, 0, sizeof(g_rx_pool_used));
+        stub_reset_held_cbs();
+        pk_test_set_rng_fail(false);
+
+        if (s_ble_stack_ready) {
+            port_ble_deinit();
+        }
+        g_ble_terminate_calls = 0;
+        s_gatt_tx_sem = NULL;
+        s_gatt_tok_exhausted_drops = 0;
+        memset(s_gatt_tok_pool, 0, sizeof(s_gatt_tok_pool));
+        memset(port_slot_keys(0), 0, sizeof(*port_slot_keys(0)));
+        memset(port_slot_keys(1), 0, sizeof(*port_slot_keys(1)));
+        memset(port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE), 0,
+               sizeof(*port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE)));
+
+        pk_app_init(&g_app, PK_VEHICLE_NONE, true);
+        g_app.awake = true;
+        g_app.now = g_now_ms;
+        memset(&mock_nvs, 0, sizeof(mock_nvs));
+        mock_nvs.target_slot = 0;
+        {
+            pk_hal_t hal;
+            pk_hal_init_unwired(&hal);
+            hal.nvs = &g_mock_pair_nvs;
+            hal.nvs_ctx = &mock_nvs;
+            pk_hal_attach(&g_app, &hal);
+            g_app.store.physical_nvs_attached = false;
+        }
+
+        port_ble_init_and_attach(&g_app, &g_ble);
+        pk_proto_set_entropy_source(PK_ENTROPY_SRC_BLE, true);
+        pk_proto_p256_keygen(g_veh_priv, g_veh_pub, veh_seed);
+
+        pk_app_enter_vin(&g_app);
+        port_ble_start_candidate_pairing(&g_app, TEST_VIN);
+        bool entered = (g_app.page == PK_PAGE_PAIR) &&
+                       pk_app_pair_next(&g_app) && pk_app_pair_next(&g_app);
+        simulate_ble_connect_ready(PK_VEHICLE_PAIR_CANDIDATE, 247u);
+        pk_proto_key_slot_t *cand_ks = port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE);
+
+        /* 1. Step 3 2s probe before NFC tap -> KEY_NOT_ON_WHITELIST attributes DIAG_SESSION_FAIL */
+        g_now_ms += 2100u;
+        g_app.now = g_now_ms;
+        port_ble_poll(&g_app, g_now_ms);
+        g_last_diag_type = 0;
+        size_t slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY, TEST_VIN,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            cand_ks->pubkey, ep_v1, 1, 100,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST, true);
+        inject_rx_wire(si_wire, slen);
+        check(entered && !g_app.approved &&
+              g_last_diag_type == DIAG_SESSION_FAIL &&
+              g_last_diag_dom == PK_PROTO_DOMAIN_VEHICLE_SECURITY &&
+              g_last_diag_code == PK_SESSION_FAIL_STATUS &&
+              g_last_diag_aux == (int)Signatures_Session_Info_Status_SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST,
+              "N23.1", "Step 3 KEY_NOT_ON_WHITELIST attributes DIAG_SESSION_FAIL(status=1) without approving");
+
+        /* 2. Step 3 NFC tap OK -> Step 4 VCSEC OK advances to Infotainment and updates anti-collision timer */
+        g_now_ms += 2100u;
+        g_app.now = g_now_ms;
+        port_ble_poll(&g_app, g_now_ms);
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY, TEST_VIN,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            cand_ks->pubkey, ep_v1, 2, 105,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+        bool step3_approved = g_app.approved && pk_app_pair_next(&g_app) && g_app.pair_step == 4;
+
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY, TEST_VIN,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            cand_ks->pubkey, ep_v2, 3, 110,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+
+        uint8_t saved_info_uuid[16];
+        memcpy(saved_info_uuid, s_session.handshake[1].uuid, sizeof(saved_info_uuid));
+        int writes_before_early_poll = g_gatt_write_calls;
+        g_now_ms += 500u;
+        g_app.now = g_now_ms;
+        port_ble_poll(&g_app, g_now_ms);
+        check(step3_approved && s_wire_txns[0].pair_vcsec_ok &&
+              g_gatt_write_calls == writes_before_early_poll &&
+              memcmp(s_session.handshake[1].uuid, saved_info_uuid, 16) == 0,
+              "N23.2", "Step 4 Infotainment transition updates probe timestamp and suppresses <2s duplicate request");
+
+        /* 3. Step 4 Infotainment OK for first car promotes candidate link intact (no ble_gap_terminate / DISC 22) */
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT, TEST_VIN,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
+            cand_ks->pubkey, ep_i1, 4, 120,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+        pk_proto_key_slot_t *s0 = port_slot_keys(0);
+        bool promoted_ok = g_ble_terminate_calls == 0 &&
+                           g_app.vehicle == 0 &&
+                           g_app.connected &&
+                           !g_app.pair_radio_held &&
+                           g_app.message == PK_MSG_PAIR_SAVED &&
+                           s_active_conn_slot == 0 &&
+                           s_target_slot == 0 &&
+                           g_ble.connected_slot == 0 &&
+                           s0 && s0->vcsec.valid &&
+                           s0->infotainment.valid;
+        bool home_ok = pk_app_select_vehicle(&g_app, 0) && g_app.page == PK_PAGE_MAIN;
+        pk_intent_t lock_in = pk_app_make_intent(&g_app, PK_ACTION_LOCK);
+        bool lock_sent = pk_app_commit(&g_app, &lock_in, g_app.now);
+        check(promoted_ok && home_ok && lock_sent &&
+              g_ble_terminate_calls == 0 &&
+              g_ble.last_tx_outcome == PK_TX_DELIVERED &&
+              s_wire_txns[0].active && s_wire_txns[0].slot == 0 &&
+              s_wire_txns[0].action == PK_ACTION_LOCK,
+              "N23.3", "First-car pairing promotes candidate intact (0 disconnects) and immediately sends signed LOCK");
+
+        /* 4. Second-car pairing (had_active_car == true) keeps car 0 active and disconnects candidate */
+        simulate_ble_disconnect(); /* adding a vehicle requires disconnected or parked */
+        mock_nvs.target_slot = 1;
+        g_ble_terminate_calls = 0;
+        memset(s_wire_txns, 0, sizeof(s_wire_txns));
+        g_app.has_pending = false;
+        g_app.busy = false;
+        pk_app_enter_vin(&g_app);
+        port_ble_start_candidate_pairing(&g_app, vin2);
+        bool second_started = (g_app.page == PK_PAGE_PAIR) &&
+                              pk_app_pair_next(&g_app) && pk_app_pair_next(&g_app);
+        simulate_ble_connect_ready(PK_VEHICLE_PAIR_CANDIDATE, 247u);
+        cand_ks = port_slot_keys(PK_VEHICLE_PAIR_CANDIDATE);
+        g_now_ms += 2100u;
+        g_app.now = g_now_ms;
+        port_ble_poll(&g_app, g_now_ms);
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY, vin2,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            cand_ks->pubkey, ep_v3, 5, 130,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+        bool second_step4 = g_app.approved && pk_app_pair_next(&g_app) && g_app.pair_step == 4;
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_VEHICLE_SECURITY, vin2,
+            s_session.handshake[0].routing_addr, s_session.handshake[0].uuid,
+            cand_ks->pubkey, ep_v4, 6, 140,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+        slen = build_session_info_frame_status(
+            si_wire, sizeof(si_wire), PK_PROTO_DOMAIN_INFOTAINMENT, vin2,
+            s_session.handshake[1].routing_addr, s_session.handshake[1].uuid,
+            cand_ks->pubkey, ep_i2, 7, 150,
+            Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK, true);
+        inject_rx_wire(si_wire, slen);
+        check(second_started && second_step4 &&
+              g_ble_terminate_calls == 1 &&
+              g_app.vehicle == 0 &&
+              pk_store_count(&g_app.store) == 2 &&
+              !g_app.pair_radio_held &&
+              g_app.message == PK_MSG_PAIR_SAVED,
+              "N23.4", "Second-car pairing does not promote candidate or auto-switch active car");
     }
 
     printf("\nSUMMARY: %d PASS, %d FAIL (total %d)\n", g_pass, g_fail, g_pass + g_fail);

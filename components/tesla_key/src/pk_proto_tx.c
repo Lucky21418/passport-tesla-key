@@ -48,8 +48,10 @@ bool pk_proto_session_info_tag_compute(const uint8_t session_key[16],
     return ok;
 }
 
-bool pk_proto_session_apply_info(pk_proto_session_t *sess,
-                                 const pk_proto_session_apply_t *in)
+bool pk_proto_session_apply_info_ex(pk_proto_session_t *sess,
+                                    const pk_proto_session_apply_t *in,
+                                    int *info_status_out,
+                                    int *fail_reason_out)
 {
     Signatures_SessionInfo info = Signatures_SessionInfo_init_zero;
     pb_istream_t stream;
@@ -58,6 +60,12 @@ bool pk_proto_session_apply_info(pk_proto_session_t *sess,
     bool same_epoch;
     bool prev_valid;
 
+    if (info_status_out) {
+        *info_status_out = 0;
+    }
+    if (fail_reason_out) {
+        *fail_reason_out = 4; /* PK_SESSION_FAIL_AUTH */
+    }
     if (!sess || !in || !in->privkey || !in->info.vin ||
         !in->info.encoded_info || in->info.encoded_info_len == 0u ||
         !in->tag || in->tag_len != PK_PROTO_HMAC_LEN ||
@@ -69,8 +77,16 @@ bool pk_proto_session_apply_info(pk_proto_session_t *sess,
     if (!pb_decode(&stream, Signatures_SessionInfo_fields, &info)) {
         return false;
     }
-    if (info.status != Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK ||
-        info.publicKey.size != PK_PROTO_PUBKEY_LEN) {
+    if (info_status_out) {
+        *info_status_out = (int)info.status;
+    }
+    if (info.status != Signatures_Session_Info_Status_SESSION_INFO_STATUS_OK) {
+        if (fail_reason_out) {
+            *fail_reason_out = 2; /* PK_SESSION_FAIL_STATUS */
+        }
+        return false;
+    }
+    if (info.publicKey.size != PK_PROTO_PUBKEY_LEN) {
         return false;
     }
 
@@ -132,8 +148,17 @@ bool pk_proto_session_apply_info(pk_proto_session_t *sess,
     sess->handle = info.handle;
     sess->flags = info.flags;
 
+    if (fail_reason_out) {
+        *fail_reason_out = 0;
+    }
     pk_proto_zeroize(s_key, sizeof(s_key));
     return true;
+}
+
+bool pk_proto_session_apply_info(pk_proto_session_t *sess,
+                                 const pk_proto_session_apply_t *in)
+{
+    return pk_proto_session_apply_info_ex(sess, in, NULL, NULL);
 }
 
 /* ==========================================================================

@@ -1,4 +1,5 @@
 #include "pk_app_internal.h"
+#include "pk_ble_adapter.h"
 #include "pk_plan.h"
 
 #include <string.h>
@@ -309,6 +310,7 @@ bool pk_app_pair_verify(pk_app_t *app, const pk_pair_verify_t *v)
          v->key_matches;
     if (ok) {
         bool had_active_car = (app->vehicle != PK_VEHICLE_NONE);
+        bool promoted = false;
         char paired_vin[PK_VIN_BUF];
         memcpy(paired_vin, app->vin, sizeof(paired_vin));
         if (!pk_store_add_verified(&app->store, app->vin, PK_STORE_CRASH_NONE)) {
@@ -336,14 +338,23 @@ bool pk_app_pair_verify(pk_app_t *app, const pk_pair_verify_t *v)
                 app->vehicle = new_slot;
                 app->paired = pk_store_slot_key_ready(&app->store, new_slot);
                 app->car_focus = new_slot;
+                if (app->pair_radio_held &&
+                    pk_ble_adapter_promote_candidate(app, new_slot) == PK_OK) {
+                    app->pair_radio_held = false;
+                    promoted = true;
+                    pk_app_set_connected(app, true);
+                }
             }
         }
         pk_app_set_msg(app, PK_MSG_PAIR_SAVED);
         app->page = PK_PAGE_CARS;
-        /* Do not auto-switch an already-active vehicle. Release the candidate
-         * radio and connect/restore the saved car.
+        /* Do not auto-switch an already-active vehicle (or when candidate
+         * handover is unavailable). Release the candidate radio and
+         * connect/restore the saved car.
          */
-        pk_app_pair_release_radio(app);
+        if (!promoted) {
+            pk_app_pair_release_radio(app);
+        }
         pk_scope_clear(&app->pair_scope);
     } else if (in_window) {
         pk_app_set_msg(app, PK_MSG_PAIR_VERIFY_FAIL);

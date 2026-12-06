@@ -18,8 +18,12 @@
 static int g_fail;
 static int g_writes;
 static int g_wakes;
+static int g_disconnects;
+static int g_promotes;
+static int g_last_promote_slot = -1;
 static pk_action_t g_last_action;
 static pk_err_t g_write_rc;
+static pk_err_t g_promote_rc = PK_OK;
 
 static void expect(int cond, const char *name)
 {
@@ -55,7 +59,16 @@ static pk_err_t disconnect_once(void *ctx, int slot)
 {
     (void)ctx;
     (void)slot;
+    g_disconnects++;
     return PK_OK;
+}
+
+static pk_err_t promote_once(void *ctx, int new_slot)
+{
+    (void)ctx;
+    g_promotes++;
+    g_last_promote_slot = new_slot;
+    return g_promote_rc;
 }
 
 static pk_err_t cancel_once(void *ctx, pk_id_t txn)
@@ -1084,6 +1097,112 @@ static void test_auth_lifecycle_cleanup(void)
            "lifecycle: disconnect leaves no dangling auth_until timer");
 }
 
+static void test_pair_promote_and_release(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_pair_verify_t v;
+
+    /* 1. Fail-closed fallback: promote_candidate == NULL releases candidate link */
+    pk_app_init(&app, PK_VEHICLE_NONE, true);
+    attach(&app, &ad);
+    app.now = 1000;
+    g_disconnects = 0;
+    g_promotes = 0;
+    g_last_promote_slot = -1;
+    expect(pk_app_enter_vin(&app) && pk_app_submit_vin(&app, VIN_A), "promote1: vin");
+    expect(pk_app_pair_start(&app, VIN_A, true, true), "promote1: start");
+    expect(pk_app_pair_next(&app) && pk_app_pair_next(&app), "promote1: addkey");
+    expect(pk_app_pair_approve(&app, true, app.pair_id, true), "promote1: approve");
+    expect(pk_app_pair_next(&app), "promote1: verify step");
+    memset(&v, 0, sizeof(v));
+    v.request_id = app.pair_id;
+    v.vcsec_authenticated = true;
+    v.infotainment_authenticated = true;
+    v.key_matches = true;
+    expect(pk_app_pair_verify(&app, &v), "promote1: verify succeeds");
+    expect(g_promotes == 0 && g_disconnects == 1 &&
+           app.vehicle == 0 && !app.connected && !app.pair_radio_held &&
+           app.message == PK_MSG_PAIR_SAVED,
+           "promote1: NULL promote_candidate falls back to release_radio");
+
+    /* 2. First car with wired promote_candidate returning PK_OK keeps link & marks connected */
+    pk_app_init(&app, PK_VEHICLE_NONE, true);
+    attach(&app, &ad);
+    ad.radio.promote_candidate = promote_once;
+    app.now = 1000;
+    g_disconnects = 0;
+    g_promotes = 0;
+    g_last_promote_slot = -1;
+    g_promote_rc = PK_OK;
+    expect(pk_app_enter_vin(&app) && pk_app_submit_vin(&app, VIN_A), "promote2: vin");
+    expect(pk_app_pair_start(&app, VIN_A, true, true), "promote2: start");
+    expect(pk_app_pair_next(&app) && pk_app_pair_next(&app), "promote2: addkey");
+    expect(pk_app_pair_approve(&app, true, app.pair_id, true), "promote2: approve");
+    expect(pk_app_pair_next(&app), "promote2: verify step");
+    memset(&v, 0, sizeof(v));
+    v.request_id = app.pair_id;
+    v.vcsec_authenticated = true;
+    v.infotainment_authenticated = true;
+    v.key_matches = true;
+    expect(pk_app_pair_verify(&app, &v), "promote2: verify succeeds");
+    expect(g_promotes == 1 && g_last_promote_slot == 0 && g_disconnects == 0 &&
+           app.vehicle == 0 && app.connected && !app.pair_radio_held &&
+           app.message == PK_MSG_PAIR_SAVED,
+           "promote2: first-car pairing promotes candidate intact without disconnect");
+
+    /* 3. Wired promote_candidate returning error fails closed back to release_radio */
+    pk_app_init(&app, PK_VEHICLE_NONE, true);
+    attach(&app, &ad);
+    ad.radio.promote_candidate = promote_once;
+    app.now = 1000;
+    g_disconnects = 0;
+    g_promotes = 0;
+    g_last_promote_slot = -1;
+    g_promote_rc = PK_ERR_NOT_WIRED;
+    expect(pk_app_enter_vin(&app) && pk_app_submit_vin(&app, VIN_A), "promote3: vin");
+    expect(pk_app_pair_start(&app, VIN_A, true, true), "promote3: start");
+    expect(pk_app_pair_next(&app) && pk_app_pair_next(&app), "promote3: addkey");
+    expect(pk_app_pair_approve(&app, true, app.pair_id, true), "promote3: approve");
+    expect(pk_app_pair_next(&app), "promote3: verify step");
+    memset(&v, 0, sizeof(v));
+    v.request_id = app.pair_id;
+    v.vcsec_authenticated = true;
+    v.infotainment_authenticated = true;
+    v.key_matches = true;
+    expect(pk_app_pair_verify(&app, &v), "promote3: verify succeeds");
+    expect(g_promotes == 1 && g_disconnects == 1 &&
+           app.vehicle == 0 && !app.connected && !app.pair_radio_held &&
+           app.message == PK_MSG_PAIR_SAVED,
+           "promote3: failed promote falls back to release_radio");
+
+    /* 4. Second car (had_active_car) never promotes or switches active car */
+    pk_app_init(&app, PK_VEHICLE_NONE, true);
+    attach(&app, &ad);
+    ad.radio.promote_candidate = promote_once;
+    app.now = 1000;
+    expect(add_and_select(&app, VIN_A) == 0, "promote4: existing car slot 0");
+    g_disconnects = 0;
+    g_promotes = 0;
+    g_last_promote_slot = -1;
+    g_promote_rc = PK_OK;
+    expect(pk_app_enter_vin(&app) && pk_app_submit_vin(&app, VIN_B), "promote4: vin B");
+    expect(pk_app_pair_start(&app, VIN_B, true, true), "promote4: start");
+    expect(pk_app_pair_next(&app) && pk_app_pair_next(&app), "promote4: addkey");
+    expect(pk_app_pair_approve(&app, true, app.pair_id, true), "promote4: approve");
+    expect(pk_app_pair_next(&app), "promote4: verify step");
+    memset(&v, 0, sizeof(v));
+    v.request_id = app.pair_id;
+    v.vcsec_authenticated = true;
+    v.infotainment_authenticated = true;
+    v.key_matches = true;
+    expect(pk_app_pair_verify(&app, &v), "promote4: verify succeeds");
+    expect(g_promotes == 0 && g_disconnects == 1 &&
+           app.vehicle == 0 && !app.pair_radio_held &&
+           pk_store_count(&app.store) == 2 && app.message == PK_MSG_PAIR_SAVED,
+           "promote4: second-car pairing releases candidate and keeps car 0 active");
+}
+
 int main(void)
 {
     test_frozen_timing();
@@ -1101,6 +1220,7 @@ int main(void)
     test_send_map();
     test_role_and_management();
     test_auth_lifecycle_cleanup();
+    test_pair_promote_and_release();
     if (g_fail) {
         fprintf(stderr, "s3 orchestrator: %d FAIL\n", g_fail);
         return 1;

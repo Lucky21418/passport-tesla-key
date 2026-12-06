@@ -1193,6 +1193,44 @@ static pk_err_t radio_disconnect(void *ctx, int vehicle_slot)
     return PK_OK;
 }
 
+static pk_err_t radio_promote_candidate(void *ctx, int new_slot)
+{
+    const char *vin;
+    char expected_name[PK_PROTO_BLE_NAME_BUF];
+    pk_proto_key_slot_t *ks;
+    uint32_t conn_gen = 0;
+
+    (void)ctx;
+    if (new_slot < 0 || new_slot >= PK_MAX_VEHICLES) {
+        return PK_ERR_INVALID;
+    }
+    vin = port_slot_vin(new_slot);
+    ks = port_slot_keys(new_slot);
+    if (!vin || !pk_proto_vin_to_ble_name(vin, expected_name) ||
+        !ks || !ks->has_keypair || !ks->vcsec.valid) {
+        return PK_ERR_NOT_WIRED;
+    }
+    portENTER_CRITICAL(&s_radio_mux);
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_tx_val_handle == 0 ||
+        s_active_conn_slot != PK_VEHICLE_PAIR_CANDIDATE ||
+        s_target_ble_name[0] == '\0' ||
+        strcmp(s_target_ble_name, expected_name) != 0) {
+        portEXIT_CRITICAL(&s_radio_mux);
+        return PK_ERR_NOT_WIRED;
+    }
+    s_active_conn_slot = new_slot;
+    s_target_slot = new_slot;
+    s_ble_params_applied = false;
+    conn_gen = s_conn_gen;
+    portEXIT_CRITICAL(&s_radio_mux);
+
+    s_conn_ready_ms = port_now_ms();
+    s_last_observed_vehicle = new_slot;
+    memset(s_wire_txns, 0, sizeof(s_wire_txns));
+    pk_session_set_conn_gen(&s_session, conn_gen);
+    return PK_OK;
+}
+
 static void on_ble_sync(void)
 {
     (void)ble_hs_util_ensure_addr(0);
@@ -1586,7 +1624,8 @@ static void advance_pairing_from_session(pk_app_t *app, int slot, pk_proto_domai
     if (from_domain == PK_PROTO_DOMAIN_VEHICLE_SECURITY) {
         s_wire_txns[0].pair_vcsec_ok = true;
         if (!s_wire_txns[0].pair_infotain_ok) {
-            send_domain_session_request(slot, PK_PROTO_DOMAIN_INFOTAINMENT);
+            s_wire_txns[0].last_approval_probe_ms = port_now_ms();
+            (void)send_domain_session_request(slot, PK_PROTO_DOMAIN_INFOTAINMENT);
         }
     } else if (from_domain == PK_PROTO_DOMAIN_INFOTAINMENT) {
         s_wire_txns[0].pair_infotain_ok = true;
@@ -1754,13 +1793,20 @@ static void start_background_status_probe(pk_app_t *app, int slot, uint32_t conn
 
 static bool apply_rx_session_info(pk_app_t *app, int slot, uint32_t conn_gen,
                                   pk_proto_key_slot_t *ks,
-                                  const char *vin, const pk_proto_routable_t *rmsg)
+                                  const char *vin, const pk_proto_routable_t *rmsg,
+                                  int *info_status_out, int *fail_reason_out)
 {
     pk_proto_session_t *sess;
     pk_session_apply_t apply;
     uint32_t prev_epoch_gen;
     bool was_valid;
 
+    if (info_status_out) {
+        *info_status_out = 0;
+    }
+    if (fail_reason_out) {
+        *fail_reason_out = PK_SESSION_FAIL_CORRELATION;
+    }
     if (!app || !ks || !vin || !rmsg) {
         return false;
     }
@@ -1779,7 +1825,7 @@ static bool apply_rx_session_info(pk_app_t *app, int slot, uint32_t conn_gen,
         .now_ms         = port_now_ms(),
         .session_now_ms = app->now,
     };
-    if (!pk_session_apply(&s_session, &apply, sess)) {
+    if (!pk_session_apply_ex(&s_session, &apply, sess, info_status_out, fail_reason_out)) {
         return false;
     }
     if (was_valid && sess->epoch_gen != prev_epoch_gen) {
@@ -1888,9 +1934,13 @@ static void handle_rx_frame(pk_app_t *app, int slot, uint32_t conn_gen,
     }
 
     {
-        bool session_ok = apply_rx_session_info(app, slot, conn_gen, ks, vin, &rmsg);
+        int info_status = 0;
+        int fail_reason = 0;
+        bool session_ok = apply_rx_session_info(app, slot, conn_gen, ks, vin, &rmsg,
+                                                &info_status, &fail_reason);
         if (!session_ok && rmsg.has_session_info) {
-            diag_event(DIAG_SESSION_FAIL, (uint8_t)rmsg.from_domain, 0, 0, 0);
+            diag_event(DIAG_SESSION_FAIL, (uint8_t)rmsg.from_domain, 0,
+                       fail_reason, info_status);
             /* S2 §2C: A packet carrying a malformed/bad-HMAC SessionInfo MUST
              * NOT execute any fault or payload side effects. */
             return;
@@ -2181,6 +2231,7 @@ static void handle_ble_connected_event(pk_app_t *app, int slot, uint32_t conn_ge
             }
         } else if (txn->action == PK_ACTION_PAIR_VERIFY_VCSEC) {
             send_domain_session_request(slot, PK_PROTO_DOMAIN_VEHICLE_SECURITY);
+            txn->last_approval_probe_ms = now;
             sent_req = true;
         }
     }
@@ -2317,6 +2368,7 @@ void port_ble_init_and_attach(pk_app_t *app, pk_ble_adapter_t *ble)
     ble->radio.can_handshake_on_demand = radio_can_handshake_on_demand;
     ble->radio.now_ms = radio_now_ms;
     ble->radio.get_mtu = radio_get_mtu;
+    ble->radio.promote_candidate = radio_promote_candidate;
     pk_ble_adapter_attach(app, ble);
 }
 

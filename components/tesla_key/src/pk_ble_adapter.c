@@ -244,3 +244,26 @@ void pk_ble_adapter_attach(pk_app_t *app, pk_ble_adapter_t *ad)
      * Sends then return PK_ERR_NOT_WIRED and invent no success.
      */
 }
+
+pk_err_t pk_ble_adapter_promote_candidate(pk_app_t *app, int new_slot)
+{
+    pk_ble_adapter_t *ad;
+    pk_err_t rc;
+
+    if (!app || new_slot < 0 || new_slot >= PK_MAX_VEHICLES) {
+        return PK_ERR_INVALID;
+    }
+    if (app->hal.ble != pk_ble_adapter_transport() || !app->hal.ble_ctx) {
+        return PK_ERR_NOT_WIRED;
+    }
+    ad = (pk_ble_adapter_t *)app->hal.ble_ctx;
+    if (ad->connected_slot != PK_VEHICLE_PAIR_CANDIDATE || !ad->radio.promote_candidate) {
+        return PK_ERR_NOT_WIRED;
+    }
+    rc = ad->radio.promote_candidate(ad->radio.radio_ctx, new_slot);
+    if (rc == PK_OK) {
+        ad->connected_slot = new_slot;
+        ad->in_flight = false;
+    }
+    return rc;
+}

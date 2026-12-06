@@ -112,6 +112,14 @@ bool pk_session_handshake_recent(const pk_session_ctx_t *ctx, int slot,
                                  pk_proto_domain_t domain, pk_ms_t now_ms,
                                  pk_ms_t window_ms);
 
+typedef enum {
+    PK_SESSION_FAIL_NONE = 0,
+    PK_SESSION_FAIL_NO_TAG = 1,
+    PK_SESSION_FAIL_STATUS = 2,
+    PK_SESSION_FAIL_CORRELATION = 3,
+    PK_SESSION_FAIL_AUTH = 4
+} pk_session_fail_reason_t;
+
 /* Apply a vehicle SessionInfo after checking slot, conn_gen, routing_addr
  * (when recorded), UUID + 4 s challenge window, and 32-byte HMAC-SHA256.
  * Never pollutes existing session/pending on failure.
@@ -119,6 +127,9 @@ bool pk_session_handshake_recent(const pk_session_ctx_t *ctx, int slot,
  * attribution on that domain so late replies cannot complete a new txn. */
 bool pk_session_apply(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
                       pk_proto_session_t *sess);
+bool pk_session_apply_ex(pk_session_ctx_t *ctx, const pk_session_apply_t *in,
+                         pk_proto_session_t *sess,
+                         int *info_status_out, int *fail_reason_out);
 
 /* Single authoritative RX acceptance entry (D02 + D03):
  * Enforces slot, conn_gen, epoch_gen, domain, deadline, mandatory 16-byte
