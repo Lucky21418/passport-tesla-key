@@ -91,14 +91,20 @@ static void test_dot_first_cycle_only_wakes(void)
     expect(g_writes == 0, "wake-only: no BLE frame on the wake release");
     expect(app.message == PK_MSG_EMPTY, "wake-only: still no pressed hint");
 
-    /* The next complete cycle is a normal gesture again. */
+    /* The next complete cycle is a normal gesture again (MAIN commits on release). */
     pk_keys_dot_press(&app, 2000);
     expect(!app.keys.wake_cycle, "wake-only: second press is not a wake cycle");
     expect(!app.keys.consumed, "wake-only: second press arms a gesture");
     expect(app.message == PK_MSG_PRESSED, "wake-only: second press shows the hint");
     pk_keys_dot_release(&app, 2100);
+    expect(!app.keys.down && !app.keys.deadline_valid && app.page == PK_PAGE_CARS,
+           "wake-only: main release commits immediately without 300ms double-click wait");
+
+    /* Secondary pages still arm the double-click window on short release. */
+    pk_keys_dot_press(&app, 2200);
+    pk_keys_dot_release(&app, 2300);
     expect(!app.keys.down && app.keys.deadline_valid,
-           "wake-only: release arms the double-click window");
+           "wake-only: secondary page release still arms the double-click window");
 }
 
 static void test_side_first_cycle_only_wakes(void)

@@ -167,9 +167,13 @@ static void test_main_long_opens_settings(void)
     setup(&app, &ad);
     app.page = PK_PAGE_MAIN;
     tap_long(&app, 2000);
+    expect(app.page == PK_PAGE_CARS,
+           "main long press opens vehicle list");
+    app.car_focus = PK_LIST_SETTINGS;
+    tap_short(&app, 3000);
     expect(app.page == PK_PAGE_SETTINGS && !app.settings_quick_mode &&
            app.focus == PK_SETTING_BRIGHTNESS,
-           "main long press opens BASIC 5-item settings");
+           "selecting SETTINGS from vehicle list opens BASIC 5-item settings");
     expect(cnt == 5 && basic != NULL &&
            basic[0] == PK_SETTING_BRIGHTNESS &&
            basic[1] == PK_SETTING_POWER &&
@@ -184,25 +188,43 @@ static void test_main_double_opens_status(void)
     pk_app_t app;
     pk_ble_adapter_t ad;
 
+    /* Connected stationary: MAIN double-tap no longer opens STATUS; short tap
+     * commits immediately on release without PK_DOUBLE_MS wait, and STATUS is
+     * reached via long-press -> CARS -> PK_LIST_STATUS. */
     setup(&app, &ad);
     app.page = PK_PAGE_MAIN;
-    tap_double(&app, 2000);
-    expect(app.page == PK_PAGE_STATUS, "main double press opens status");
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    pk_keys_dot_press(&app, 1800);
+    pk_keys_dot_release(&app, 1850);
+    expect(app.page == PK_PAGE_MAIN && g_writes == 1 && g_last_action == PK_ACTION_LOCK &&
+           !app.keys.deadline_valid,
+           "main short press commits immediately on release without 300ms wait");
+
+    setup(&app, &ad);
+    app.page = PK_PAGE_MAIN;
+    tap_long(&app, 2000);
+    expect(app.page == PK_PAGE_CARS, "main long press opens CARS");
+    app.car_focus = PK_LIST_STATUS;
+    tap_short(&app, 3000);
+    expect(app.page == PK_PAGE_STATUS, "vehicle list STATUS entry opens status");
 
     /* Connected parked user can reach PK_PAGE_CARS from PK_PAGE_STATUS via ▲ */
-    (void)pk_app_button_edge(&app, 2200, PK_KEY_UP, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 2240, PK_KEY_UP, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 3500, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3540, PK_KEY_UP, PK_EDGE_RELEASE);
     expect(app.page == PK_PAGE_CARS && !app.has_pending,
            "status UP key opens PK_PAGE_CARS when not driving and cancels status pending");
 
-    /* During driving, ▲ on PK_PAGE_STATUS is blocked and stays on PK_PAGE_STATUS */
+    /* During driving, long-● on MAIN opens read-only PK_PAGE_STATUS and ▲ stays blocked */
     setup(&app, &ad);
     app.page = PK_PAGE_MAIN;
     app.moving = true;
-    tap_double(&app, 3000);
-    expect(app.page == PK_PAGE_STATUS, "driving main double press opens status");
-    (void)pk_app_button_edge(&app, 3200, PK_KEY_UP, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 3240, PK_KEY_UP, PK_EDGE_RELEASE);
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 60000u;
+    tap_long(&app, 4000);
+    expect(app.page == PK_PAGE_STATUS && app.origin == PK_ORIGIN_DRIVING,
+           "driving main long press opens read-only status");
+    (void)pk_app_button_edge(&app, 4800, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4840, PK_KEY_UP, PK_EDGE_RELEASE);
     expect(app.page == PK_PAGE_STATUS, "driving status UP key stays on PK_PAGE_STATUS");
 }
 

@@ -142,11 +142,11 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
     if (app->vehicle == PK_VEHICLE_NONE) {
         build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
                           "未添加车辆",
-                          (msg && msg[0]) ? msg : "双击●进车辆列表添加");
+                          (msg && msg[0]) ? msg : "按●进车辆列表添加");
         y += 71;
         build_zone_card(body, y, zh, false, false, true, "前备箱", NULL, "未添加车辆");
         y += zh + gap;
-        build_zone_card(body, y, zh, true, false, false, "进入车辆列表", NULL, "双击 ●");
+        build_zone_card(body, y, zh, true, false, false, "进入车辆列表", NULL, "单击 ●");
         y += zh + gap;
         build_zone_card(body, y, zh, false, false, true, "后备箱", NULL, "未添加车辆");
         return;
@@ -223,7 +223,7 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
             gtitle = known_unlocked ? "未闭锁" : "已连接";
             gwarn = known_unlocked;
             gsub = (msg && msg[0]) ? msg
-                 : (known_unlocked ? "车辆未锁 · 单击●闭锁" : "单击●闭锁 · 双击●查状态");
+                 : (known_unlocked ? "车辆未锁 · 单击●闭锁" : "单击●闭锁 · 长按●列表");
             build_glance_card(body, y, 66, gico, gwarn, gtitle, gsub);
             y += 71;
             build_zone_card(body, y, zh, false, false, false, "前备箱", NULL, side_hint);

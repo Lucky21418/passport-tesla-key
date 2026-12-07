@@ -1924,16 +1924,21 @@ int main(void)
                                      !radio_has_session(NULL, 0, PK_DOMAIN_VCSEC) &&
                                      !radio_has_session(NULL, 0, PK_DOMAIN_INFOTAINMENT);
         int writes_before_keys = g_gatt_write_calls;
-        /* Press ● on MAIN while !connected -> visible rejection, no busy/waiting_session */
+        /* Press ● on MAIN while !connected -> visible rejection, no busy/waiting_session;
+         * releasing ● immediately enters OFFLINE reconnect without a 300 ms wait. */
         (void)pk_app_button_edge(&g_app, g_now_ms + 10u, PK_KEY_DOT, PK_EDGE_PRESS);
         bool dot_press_rejected = !g_app.connected && !g_app.busy && !g_app.has_pending &&
                                   !s_wire_txns[0].waiting_session &&
                                   g_app.message == PK_MSG_RECONNECT_FIRST;
         (void)pk_app_button_edge(&g_app, g_now_ms + 60u, PK_KEY_DOT, PK_EDGE_RELEASE);
+        bool dot_release_offline = (g_app.page == PK_PAGE_OFFLINE && g_app.reconnect.active &&
+                                    !g_app.keys.deadline_valid);
+        pk_app_cancel_reconnect(&g_app);
+        g_app.page = PK_PAGE_MAIN;
         /* Press ▲ (frunk) on MAIN while !connected -> immediate visible rejection */
         bool side_accepted = pk_side_press(&g_app, PK_KEY_UP, g_now_ms + 70u);
         bool side_rejected = !side_accepted && !g_app.busy && !g_app.has_pending &&
-                             g_app.message == PK_MSG_RECONNECT_FIRST;
+                             g_app.message == PK_MSG_RECONNECT_FIRST && dot_release_offline;
         pk_side_release(&g_app, PK_KEY_UP, g_now_ms + 120u);
         /* Direct send_once when !sess->valid never reports PK_OK or PK_TX_DELIVERED */
         pk_ble_frame_t vcsec_fr = {

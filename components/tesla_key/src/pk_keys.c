@@ -6,10 +6,11 @@
 /*
  * Raw PRESS / RELEASE arbitration on a monotonic watermark.
  *
- * Contract: 300 ms click/double window, 500 ms long press.
- * Short = act, double = back/status, long = high-consequence action;
- * long never means "back". A single click commits only at t > deadline;
- * a second PRESS at t <= deadline is a double. tick(deadline) never commits.
+ * Contract: 500 ms long press on all pages; 300 ms click/double window on
+ * secondary pages (short = act, double = back / offline->cars). On
+ * PK_PAGE_MAIN, double-click reuse is removed so short-● commits
+ * immediately on release without a 300 ms PK_DOUBLE_MS wait; long-● opens
+ * PK_PAGE_CARS when stationary (or read-only PK_PAGE_STATUS when driving).
  *
  * Adapters feed only PK_EDGE_PRESS / PK_EDGE_RELEASE. Cooked BSP single/double/
  * long events are not consumed here. An invalid ADC reading is not a press.
@@ -62,6 +63,14 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
 {
     switch (app->page) {
     case PK_PAGE_MAIN:
+        if (app->vehicle == PK_VEHICLE_NONE) {
+            (void)pk_app_navigate(app, PK_PAGE_CARS);
+            return;
+        }
+        if (intent) {
+            (void)pk_app_commit(app, intent, t);
+        }
+        break;
     case PK_PAGE_OFFLINE:
         if (intent) {
             (void)pk_app_commit(app, intent, t);
@@ -101,9 +110,10 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
 static void long_action(pk_app_t *app)
 {
     if (app->page == PK_PAGE_MAIN) {
-        if (pk_app_navigate(app, PK_PAGE_SETTINGS)) {
-            app->settings_quick_mode = false;
-            app->focus = PK_SETTING_BRIGHTNESS;
+        if (pk_app_known_motion(app)) {
+            pk_app_open_status(app, PK_ORIGIN_DRIVING);
+        } else {
+            (void)pk_app_navigate(app, PK_PAGE_CARS);
         }
         return;
     }
@@ -120,30 +130,18 @@ static void long_action(pk_app_t *app)
 
 static void double_action(pk_app_t *app)
 {
-    if (app->page == PK_PAGE_MAIN || app->page == PK_PAGE_OFFLINE) {
-        if (!app->connected) {
-            (void)pk_app_navigate(app, PK_PAGE_CARS);
-            return;
-        }
-        pk_app_open_status(app, app->moving ? PK_ORIGIN_DRIVING : PK_ORIGIN_LIST);
+    if (app->page == PK_PAGE_OFFLINE) {
+        (void)pk_app_navigate(app, PK_PAGE_CARS);
         return;
     }
     page_back(app);
 }
 
-void pk_keys_commit_click_if_due(pk_app_t *app, pk_ms_t t)
+static void commit_dot_click(pk_app_t *app, pk_ms_t t)
 {
+    pk_arbiter_t *k = &app->keys;
     pk_intent_t intent;
-    pk_arbiter_t *k;
 
-    if (!app) {
-        return;
-    }
-    k = &app->keys;
-    if (!k->deadline_valid || k->down || !pk_time_before(k->deadline, t)) {
-        return;
-    }
-    k->deadline_valid = false;
     if (!k->has_intent) {
         if (app->page == PK_PAGE_MAIN && !app->connected &&
             app->vehicle != PK_VEHICLE_NONE) {
@@ -154,6 +152,21 @@ void pk_keys_commit_click_if_due(pk_app_t *app, pk_ms_t t)
     intent = k->intent;
     k->has_intent = false;
     short_action(app, &intent, t);
+}
+
+void pk_keys_commit_click_if_due(pk_app_t *app, pk_ms_t t)
+{
+    pk_arbiter_t *k;
+
+    if (!app) {
+        return;
+    }
+    k = &app->keys;
+    if (!k->deadline_valid || k->down || !pk_time_before(k->deadline, t)) {
+        return;
+    }
+    k->deadline_valid = false;
+    commit_dot_click(app, t);
 }
 
 void pk_keys_dot_press(pk_app_t *app, pk_ms_t t)
@@ -173,7 +186,8 @@ void pk_keys_dot_press(pk_app_t *app, pk_ms_t t)
     if (k->down) {
         return;
     }
-    k->second = k->deadline_valid && !pk_time_before(k->deadline, t);
+    k->second = (app->page != PK_PAGE_MAIN) &&
+                k->deadline_valid && !pk_time_before(k->deadline, t);
     k->deadline_valid = false;
     k->down = true;
     k->down_at = t;
@@ -244,8 +258,13 @@ void pk_keys_dot_release(pk_app_t *app, pk_ms_t t)
         long_action(app);
         k->consumed = true;
     } else if (!k->consumed) {
-        k->deadline = t + PK_DOUBLE_MS;
-        k->deadline_valid = true;
+        if (app->page == PK_PAGE_MAIN) {
+            commit_dot_click(app, t);
+            k->consumed = true;
+        } else {
+            k->deadline = t + PK_DOUBLE_MS;
+            k->deadline_valid = true;
+        }
     }
     k->down = false;
     k->second = false;
