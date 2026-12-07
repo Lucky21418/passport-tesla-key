@@ -424,12 +424,8 @@ bool pk_app_commit(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
     app->status_need_send = false;
     app->serial++;
     pk_arbiter_invalidate(&app->keys);
-    if (intent->action != PK_ACTION_CHARGE_PORT_OPEN &&
-        intent->action != PK_ACTION_CHARGE_PORT_CLOSE &&
-        intent->action != PK_ACTION_SET_SENTRY) {
-        app->edit_open = false;
-        app->editing = false;
-    }
+    app->edit_open = false;
+    app->editing = false;
     pk_app_set_busy(app, true);
 
     memset(&app->pending, 0, sizeof(app->pending));
@@ -520,9 +516,10 @@ bool pk_app_command_result(pk_app_t *app, pk_id_t op_id, pk_cmd_result_t result,
          * actuator has already reached the target state. Reported caps come
          * strictly from authenticated vehicle observations. */
         pk_app_set_msg(app, PK_MSG_CMD_ACCEPTED);
-        if (action == PK_ACTION_CHARGE_PORT_OPEN) {
-            /* OPEN ack has no ChargeState. Arm a silent follow-up so later
-             * CLOSE is not permanently blocked on cable UNKNOWN. */
+        if (action == PK_ACTION_CHARGE_PORT_OPEN ||
+            action == PK_ACTION_CHARGE_PORT_CLOSE) {
+            /* OPEN/CLOSE ack has no ChargeState. Arm a silent follow-up so
+             * reported port/cable state updates from real ChargeState. */
             (void)pk_app_request_charge_state_probe(app);
         } else if (action == PK_ACTION_SET_SENTRY) {
             /* Short ActionStatus does not carry ClosuresState.sentry_mode_state.

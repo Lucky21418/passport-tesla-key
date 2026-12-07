@@ -206,6 +206,9 @@ void pk_app_begin_editor(pk_app_t *app, pk_setting_id_t key)
     app->editor_index = 0;
     app->editing = (editor_field_count(key) == 1);
     app->page = PK_PAGE_SETTINGS;
+    if (app->message == PK_MSG_PRESSED) {
+        pk_app_set_msg(app, PK_MSG_EMPTY);
+    }
 }
 
 void pk_app_cancel_editor(pk_app_t *app)
@@ -222,6 +225,59 @@ void pk_app_cancel_editor(pk_app_t *app)
     app->edit_open = false;
     app->page = PK_PAGE_SETTINGS;
     pk_arbiter_invalidate(&app->keys);
+}
+
+static void confirm_editor_arrow(pk_app_t *app, int delta)
+{
+    if (!app || delta == 0) {
+        return;
+    }
+    if (app->message == PK_MSG_PRESSED ||
+        app->message == PK_MSG_EDITOR_INCOMPLETE) {
+        pk_app_set_msg(app, PK_MSG_EMPTY);
+    }
+    if (delta > 0) {
+        if (app->editor_index == 0) {
+            if (!app->editing) {
+                app->editor_index = 1;
+                app->editing = false;
+            } else if (app->draft.bool_enabled != PK_CAP_YES &&
+                       app->draft.bool_enabled != PK_CAP_NO) {
+                app->draft.bool_enabled = PK_CAP_YES;
+            } else if (app->draft.bool_enabled == PK_CAP_YES) {
+                app->draft.bool_enabled = PK_CAP_NO;
+            } else {
+                app->editor_index = 1;
+                app->editing = false;
+            }
+        } else if (app->editor_index == 1) {
+            app->editor_index = 2;
+            app->editing = false;
+        } else {
+            app->editor_index = 0;
+            app->editing = true;
+            app->draft.bool_enabled = PK_CAP_YES;
+        }
+        return;
+    }
+    if (app->editor_index == 0) {
+        if (!app->editing) {
+            app->editor_index = 2;
+            app->editing = false;
+        } else if (app->draft.bool_enabled == PK_CAP_NO) {
+            app->draft.bool_enabled = PK_CAP_YES;
+        } else {
+            app->editor_index = 2;
+            app->editing = false;
+        }
+    } else if (app->editor_index == 2) {
+        app->editor_index = 1;
+        app->editing = false;
+    } else {
+        app->editor_index = 0;
+        app->editing = true;
+        app->draft.bool_enabled = PK_CAP_NO;
+    }
 }
 
 void pk_app_settings_arrow(pk_app_t *app, int delta)
@@ -243,6 +299,10 @@ void pk_app_settings_arrow(pk_app_t *app, int delta)
             idx += n;
         }
         app->focus = k_basic_settings[idx];
+        return;
+    }
+    if (app->edit_key == PK_SETTING_PORT || app->edit_key == PK_SETTING_SENTRY) {
+        confirm_editor_arrow(app, delta);
         return;
     }
     if (!app->editing) {
@@ -338,7 +398,7 @@ static bool validate_remote_setting(pk_app_t *app, pk_setting_id_t key)
     case PK_SETTING_SENTRY:
         if (app->draft.bool_enabled != PK_CAP_YES &&
             app->draft.bool_enabled != PK_CAP_NO) {
-            pk_app_set_msg(app, PK_MSG_EDITOR_RANGE);
+            pk_app_set_msg(app, PK_MSG_EDITOR_INCOMPLETE);
             return false;
         }
         if (app->caps.action[PK_ACTION_SET_SENTRY] == PK_CAP_NO) {
@@ -374,7 +434,7 @@ bool pk_app_commit_port_editor(pk_app_t *app)
     } else if (app->draft.bool_enabled == PK_CAP_NO) {
         action = PK_ACTION_CHARGE_PORT_CLOSE;
     } else {
-        pk_app_set_msg(app, PK_MSG_EDITOR_RANGE);
+        pk_app_set_msg(app, PK_MSG_EDITOR_INCOMPLETE);
         return false;
     }
     intent = pk_app_make_intent(app, action);

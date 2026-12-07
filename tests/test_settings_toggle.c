@@ -317,14 +317,17 @@ static void test_ack_updates_toggle_direction(void)
            "sentry: activate opens unselected edit mode");
     app.draft.bool_enabled = PK_CAP_YES;
     expect(pk_app_save_editor(&app), "sentry: save enable");
+    expect(!app.edit_open && !app.editing, "sentry: save exits editor");
     expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
            "sentry: ACK");
     expect(!app.caps.sentry_armed,
            "sentry: ACCEPTED does not optimistically flip reported state");
+    expect(!pk_app_activate_setting(&app, PK_SETTING_SENTRY) && app.edit_open,
+           "sentry: reopen editor for disable");
     app.draft.bool_enabled = PK_CAP_NO;
     expect(pk_app_save_editor(&app), "sentry: save disable");
-    expect(app.pending.bool_enabled == PK_CAP_NO,
-           "sentry: explicit save disable sends bool_enabled=NO");
+    expect(!app.edit_open && app.pending.bool_enabled == PK_CAP_NO,
+           "sentry: explicit save disable exits editor and sends bool_enabled=NO");
 }
 
 static void test_basic_settings_and_car_list_convergence(void)

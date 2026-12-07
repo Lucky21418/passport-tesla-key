@@ -424,7 +424,7 @@ static void format_setting_editor_fields(const pk_app_t *app, char *info, size_t
         snprintf(f0, f0_n, "目标：%s",
                  app->draft.bool_enabled == PK_CAP_YES
                      ? "开启"
-                     : (app->draft.bool_enabled == PK_CAP_NO ? "关闭" : "状态未读取"));
+                     : (app->draft.bool_enabled == PK_CAP_NO ? "关闭" : "未选择"));
         return;
     case PK_SETTING_PORT:
         snprintf(info, info_n, "▲▼ 选开/关，按●保存执行");
@@ -447,6 +447,7 @@ static void render_setting_editor(lv_obj_t *body, const pk_app_t *app, const cha
     lv_obj_t *ic;
     int y = 102;
     bool is_bright = (k == PK_SETTING_BRIGHTNESS);
+    bool is_confirm = (k == PK_SETTING_SENTRY || k == PK_SETTING_PORT);
 
     build_glance_card(body, 6, 52, setting_icon(k), false,
                       setting_title(k), "设置同页编辑，非新菜单");
@@ -460,7 +461,7 @@ static void render_setting_editor(lv_obj_t *body, const pk_app_t *app, const cha
     (void)create_lbl_wrap(ic, font_12(), COL_MUTED, 8, 3, 208, info);
 
     build_zone_card(body, y, 42, app->editor_index == 0, false, false, f0, NULL,
-                    (app->editor_index == 0 && app->editing) ? "▲▼ 调节" : "● 编辑");
+                    (is_confirm || (app->editor_index == 0 && app->editing)) ? "▲▼ 调节" : "● 编辑");
     build_zone_card(body, y + 46, 42, app->editor_index == 1, false, false,
                     "保存当前项", is_bright ? "保存亮度设置并返回" : "确认后执行或生效", "●");
     build_zone_card(body, y + 92, 42, app->editor_index == 2, false, false,

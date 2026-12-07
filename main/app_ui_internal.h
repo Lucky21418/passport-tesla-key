@@ -16,6 +16,7 @@ typedef struct {
     int             settings_rendered_start;
     bool            settings_rendered_quick;
     pk_msg_id_t     settings_rendered_msg;
+    uint32_t        settings_rendered_state_sig;
 } app_ui_ctx_t;
 
 int app_ui_settings_window_start(int focus);

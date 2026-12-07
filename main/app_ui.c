@@ -366,6 +366,12 @@ static uint64_t compute_ui_sig(const pk_app_t *app, bool hold_active, pk_ms_t ho
     h = fnv1a_u32(h, (uint32_t)app->draft.bool_enabled);
     h = fnv1a_u32(h, (uint32_t)app->draft.seat_position);
     h = fnv1a_u32(h, (uint32_t)app->draft.seat_level);
+    h = fnv1a_u32(h, app->horn_confirm_armed ? 1u : 0u);
+    h = fnv1a_u32(h, app->caps.sentry_known ? 1u : 0u);
+    h = fnv1a_u32(h, app->caps.sentry_armed ? 1u : 0u);
+    h = fnv1a_u32(h, (uint32_t)app->caps.port_open);
+    h = fnv1a_u32(h, app->vcsec_status_valid ? 1u : 0u);
+    h = fnv1a_u32(h, app->vcsec_asleep ? 1u : 0u);
     h = fnv1a_u32(h, app->ap ? 1u : 0u);
     h = fnv1a_u32(h, app->has_vin ? 1u : 0u);
     h = fnv1a_str(h, app->vin);
@@ -390,6 +396,24 @@ static uint64_t compute_ui_sig(const pk_app_t *app, bool hold_active, pk_ms_t ho
     h = fnv1a_str(h, pk_copy(app->message));
     h = fnv1a_str(h, app->message_extra);
     return h;
+}
+
+static uint32_t settings_state_sig(const pk_app_t *app)
+{
+    uint32_t s = 0;
+
+    s |= app->connected ? 1u : 0u;
+    s |= (app->power == PK_POWER_ENDURANCE) ? (1u << 1) : 0u;
+    s |= app->horn_confirm_armed ? (1u << 2) : 0u;
+    s |= app->caps.sentry_known ? (1u << 3) : 0u;
+    s |= app->caps.sentry_armed ? (1u << 4) : 0u;
+    s |= app->vcsec_status_valid ? (1u << 5) : 0u;
+    s |= app->vcsec_asleep ? (1u << 6) : 0u;
+    s |= (((uint32_t)app->caps.port_open) & 0x3u) << 7;
+    s |= app->ap ? (1u << 9) : 0u;
+    s |= pk_app_management_allowed(app, PK_MGMT_RESET, true, NULL) ? (1u << 10) : 0u;
+    s ^= ((uint32_t)app->brightness) << 16;
+    return s;
 }
 
 bool app_ui_needs_update(const pk_app_t *app)
@@ -437,7 +461,8 @@ static bool try_update_settings_focus_incremental(const pk_app_t *app)
 
     if (app->page != PK_PAGE_SETTINGS || app->edit_open || s_ctx.settings_row_count <= 0 ||
         s_ctx.settings_rendered_quick != app->settings_quick_mode ||
-        s_ctx.settings_rendered_msg != app->message) {
+        s_ctx.settings_rendered_msg != app->message ||
+        s_ctx.settings_rendered_state_sig != settings_state_sig(app)) {
         return false;
     }
     want_start = app->settings_quick_mode ? 0 : app_ui_settings_window_start((int)app->focus);
@@ -509,6 +534,7 @@ void app_ui_update(const pk_app_t *app)
         break;
     case PK_PAGE_SETTINGS:
         app_ui_render_page_settings(&s_ctx, app);
+        s_ctx.settings_rendered_state_sig = settings_state_sig(app);
         break;
     case PK_PAGE_STATUS:
         app_ui_render_page_status(s_ctx.body, app);
