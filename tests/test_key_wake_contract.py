@@ -143,6 +143,38 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertNotIn("前备箱", spec_fn)
         self.assertNotIn("后备箱", spec_fn)
 
+    def test_remaining_identified_copy_pro(self) -> None:
+        copy_src = read("components/tesla_key/src/pk_copy.c")
+        keys_src = read("components/tesla_key/src/pk_keys.c")
+        pages = read("main/app_ui_pages.c")
+
+        m_low = re.search(r'\[PK_MSG_LOW_BATT\]\s*=\s*"([^"]+)"', copy_src)
+        self.assertIsNotNone(m_low)
+        self.assertEqual(m_low.group(1), "本机电量低，请充电，仍可锁车／开锁")
+        self.assertNotIn("启动", m_low.group(1))
+
+        m_horn = re.search(r'\[PK_MSG_HOLD_HORN\]\s*=\s*"([^"]+)"', copy_src)
+        self.assertIsNotNone(m_horn)
+        self.assertIn("长按", m_horn.group(1))
+        self.assertIn("1.2s", m_horn.group(1))
+
+        m_hold = re.search(r'\[PK_MSG_HOLD_DANGER\]\s*=\s*"([^"]+)"', copy_src)
+        self.assertIsNotNone(m_hold)
+        self.assertEqual(m_hold.group(1), "长按执行")
+
+        self.assertEqual(keys_src.count("PK_MSG_HOLD_HORN"), 3)
+
+        main_page = function_body(pages, "app_ui_render_page_main")
+        self.assertIn("本机电量低，请充电，仍可闭锁", main_page)
+        self.assertNotIn("启动", main_page)
+
+        fmt_val = function_body(pages, "format_setting_val")
+        sentry_blk = fmt_val[fmt_val.index("case PK_SETTING_SENTRY:"):fmt_val.index("case PK_SETTING_PORT:")]
+        port_blk = fmt_val[fmt_val.index("case PK_SETTING_PORT:"):fmt_val.index("case PK_SETTING_LOGS:")]
+        self.assertIn('"状态未知"', sentry_blk)
+        self.assertIn('"状态未知"', port_blk)
+        self.assertNotIn("状态未读取", pages)
+
 
 if __name__ == "__main__":
     unittest.main()

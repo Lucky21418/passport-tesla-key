@@ -143,8 +143,10 @@ static void short_action(pk_app_t *app, const pk_intent_t *intent, pk_ms_t t)
              * For horn (STITCH C07), short tap arms confirmation for a new 1.2s hold. */
             if (app->focus == PK_SETTING_HORN) {
                 app->horn_confirm_armed = true;
+                pk_app_set_msg(app, PK_MSG_HOLD_HORN);
+            } else {
+                pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
             }
-            pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
         } else {
             app->horn_confirm_armed = false;
             (void)pk_app_activate_setting(app, app->focus);
@@ -190,7 +192,7 @@ static void long_action(pk_app_t *app)
         setting_is_dangerous(app->focus)) {
         if (app->focus == PK_SETTING_HORN) {
             if (!app->horn_confirm_armed) {
-                pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+                pk_app_set_msg(app, PK_MSG_HOLD_HORN);
                 return;
             }
             app->horn_confirm_armed = false;
@@ -339,7 +341,7 @@ void pk_keys_dot_release(pk_app_t *app, pk_ms_t t)
                app->focus == PK_SETTING_HORN && held >= PK_MAIN_HOLD_MS) {
         /* Aborted horn confirmation hold (>=500ms, <1200ms): never fall back to short-click arming. */
         app->horn_confirm_armed = false;
-        pk_app_set_msg(app, PK_MSG_HOLD_DANGER);
+        pk_app_set_msg(app, PK_MSG_HOLD_HORN);
         k->consumed = true;
     } else if (!k->consumed) {
         if (app->page == PK_PAGE_MAIN) {

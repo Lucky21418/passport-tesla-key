@@ -69,7 +69,7 @@ static void format_setting_val(const pk_app_t *app, pk_setting_id_t id, char *ou
         if (!app->connected) {
             snprintf(out, n, "请先重连");
         } else if (!app->caps.sentry_known) {
-            snprintf(out, n, "状态未读取");
+            snprintf(out, n, "状态未知");
         } else {
             snprintf(out, n, app->caps.sentry_armed ? "已开启" : "已关闭");
         }

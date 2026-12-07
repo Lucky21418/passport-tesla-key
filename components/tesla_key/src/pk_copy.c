@@ -92,7 +92,7 @@ static const char *const k_copy[PK_MSG_COUNT] = {
     [PK_MSG_RECONNECTED] = "已连上车，按●查锁态或长按列表",
     [PK_MSG_RECONNECT_STOPPED] = "暂未连上车，按●重连",
     [PK_MSG_RECONNECT_CANCELED] = "已停止重连，不补发",
-    [PK_MSG_LOW_BATT] = "本机电量低，请充电，仍可锁车／开锁／启动",
+    [PK_MSG_LOW_BATT] = "本机电量低，请充电，仍可锁车／开锁",
     [PK_MSG_STATUS_EXIT] = "已退出状态页",
     [PK_MSG_EDITOR_RANGE] = "能力或范围未确认，不可编辑",
     [PK_MSG_EDITOR_INCOMPLETE] = "请完成每个参数选择",
@@ -115,6 +115,7 @@ static const char *const k_copy[PK_MSG_COUNT] = {
     [PK_MSG_RESPONSE_TOO_LARGE] = "车辆响应过大，未补发",
     [PK_MSG_PORT_ALREADY_TARGET] = "充电口已在目标位，无需执行",
     [PK_MSG_PORT_UNCONFIRMED] = "开启/关闭结果未确认，请先查看充电口",
+    [PK_MSG_HOLD_HORN] = "需长按1.2s执行",
 };
 
 const char *pk_copy(pk_msg_id_t id)

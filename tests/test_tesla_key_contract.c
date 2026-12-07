@@ -4145,13 +4145,13 @@ static void test_pro_p00_flash_horn_stitch_c07_keys(void)
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + 1250u);
     (void)pk_app_button_edge(&app, 2400u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(g_cap_writes == 0 && !app.horn_confirm_armed && app.message == PK_MSG_HOLD_DANGER,
+    expect(g_cap_writes == 0 && !app.horn_confirm_armed && app.message == PK_MSG_HOLD_HORN,
            "c07: unarmed 1.2s horn hold does not send");
     /* Short press arms confirmation with 0 writes */
     (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 2600u, PK_KEY_DOT, PK_EDGE_RELEASE);
     pk_app_tick(&app, 2600u + PK_DOUBLE_MS + 10u);
-    expect(g_cap_writes == 0 && app.horn_confirm_armed && app.message == PK_MSG_HOLD_DANGER,
+    expect(g_cap_writes == 0 && app.horn_confirm_armed && app.message == PK_MSG_HOLD_HORN,
            "c07: horn short-press arms confirmation with 0 writes");
     /* Hold < 1.2s (1000 ms) must NOT send */
     (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
@@ -6587,6 +6587,76 @@ static void test_offline_reconnect_page_single_source(void)
            "cat6-pro offline: double ● on OFFLINE opens CARS list");
 }
 
+static void test_remaining_identified_copy_pro(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+    const char *low_batt = pk_copy(PK_MSG_LOW_BATT);
+    const char *hold_danger = pk_copy(PK_MSG_HOLD_DANGER);
+    const char *hold_horn = pk_copy(PK_MSG_HOLD_HORN);
+
+    /* 1. Low-battery copy must drop unsupported vehicle-start wording ("启动"). */
+    expect(strcmp(low_batt, "本机电量低，请充电，仍可锁车／开锁") == 0,
+           "cat7 pro: PK_MSG_LOW_BATT drops unsupported start wording");
+    expect(strstr(low_batt, "启动") == NULL,
+           "cat7 pro: PK_MSG_LOW_BATT does not mention vehicle start");
+    expect(strcmp(pk_copy_unknown_lock_subtitle(PK_MSG_LOW_BATT),
+                  "单击●查锁态 · 长按●列表") == 0,
+           "cat7 pro: low-battery message still preserves unknown-lock subtitle fallback");
+
+    pk_app_init(&app, PK_VEHICLE_NONE, false);
+    pk_app_battery(&app, true, 4, true);
+    expect(app.low_battery && app.message == PK_MSG_LOW_BATT &&
+               strstr(pk_copy(app.message), "启动") == NULL,
+           "cat7 pro: low-battery entry message excludes vehicle start");
+
+    /* 2. Horn prompt explicitly states 1.2s hold while generic 500ms dangerous rows stay intact. */
+    expect(strcmp(hold_horn, "需长按1.2s执行") == 0 &&
+               strstr(hold_horn, "1.2s") != NULL,
+           "cat7 pro: PK_MSG_HOLD_HORN explicitly states 1.2s hold");
+    expect(strcmp(hold_danger, "长按执行") == 0 &&
+               strstr(hold_danger, "1.2s") == NULL,
+           "cat7 pro: PK_MSG_HOLD_DANGER stays generic for 500ms dangerous rows");
+
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.page = PK_PAGE_SETTINGS;
+    app.focus = PK_SETTING_HORN;
+
+    /* Unarmed long hold emits PK_MSG_HOLD_HORN (1.2s). */
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    pk_app_tick(&app, 1100u + 1250u);
+    (void)pk_app_button_edge(&app, 2400u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(!app.horn_confirm_armed && app.message == PK_MSG_HOLD_HORN &&
+               strstr(pk_copy(app.message), "1.2s") != NULL,
+           "cat7 pro: unarmed horn hold emits 1.2s horn prompt");
+
+    /* Short press arms horn confirmation and emits PK_MSG_HOLD_HORN (1.2s). */
+    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2600u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2600u + PK_DOUBLE_MS + 10u);
+    expect(app.horn_confirm_armed && app.message == PK_MSG_HOLD_HORN &&
+               strstr(pk_copy(app.message), "1.2s") != NULL,
+           "cat7 pro: horn short-press arm emits 1.2s horn prompt");
+
+    /* Aborted >=500ms/<1200ms hold disarms and emits PK_MSG_HOLD_HORN (1.2s). */
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3800u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 3800u + PK_DOUBLE_MS + 10u);
+    expect(!app.horn_confirm_armed && app.message == PK_MSG_HOLD_HORN &&
+               strstr(pk_copy(app.message), "1.2s") != NULL,
+           "cat7 pro: aborted horn hold emits 1.2s horn prompt");
+
+    /* 500ms dangerous row (RESET) still uses generic PK_MSG_HOLD_DANGER without 1.2s. */
+    app.focus = PK_SETTING_RESET;
+    (void)pk_app_button_edge(&app, 4200u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4260u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 4260u + PK_DOUBLE_MS + 10u);
+    expect(app.message == PK_MSG_HOLD_DANGER &&
+               strstr(pk_copy(app.message), "1.2s") == NULL,
+           "cat7 pro: 500ms reset row keeps generic PK_MSG_HOLD_DANGER");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -6660,6 +6730,7 @@ int main(void)
     test_home_primary_no_double_tap_delay();
     test_pro_sentry_port_editor_focus_copy_exit();
     test_offline_reconnect_page_single_source();
+    test_remaining_identified_copy_pro();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;
