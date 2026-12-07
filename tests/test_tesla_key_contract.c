@@ -4590,6 +4590,45 @@ static void test_offline_reconnect_page_single_source(void)
            "cat6 offline: double ● on OFFLINE opens CARS list");
 }
 
+static void test_remaining_identified_copy_basic(void)
+{
+    pk_app_t app;
+    const char *low_batt = pk_copy(PK_MSG_LOW_BATT);
+    const char *hold_danger = pk_copy(PK_MSG_HOLD_DANGER);
+    int quick_cnt = 0;
+    const pk_setting_id_t *quick = pk_app_quick_settings(&quick_cnt);
+    int i;
+
+    /* 1. Low-battery copy must drop unsupported vehicle-start wording ("启动"). */
+    expect(strcmp(low_batt, "本机电量低，请充电，仍可锁车／开锁") == 0,
+           "cat7 basic: PK_MSG_LOW_BATT drops unsupported start wording");
+    expect(strstr(low_batt, "启动") == NULL,
+           "cat7 basic: PK_MSG_LOW_BATT does not mention vehicle start");
+    expect(strcmp(pk_copy_unknown_lock_subtitle(PK_MSG_LOW_BATT),
+                  "单击●查锁态 · 长按●列表") == 0,
+           "cat7 basic: low-battery message still preserves unknown-lock subtitle fallback");
+
+    /* 2. Entering low battery emits PK_MSG_LOW_BATT without vehicle-start wording. */
+    pk_app_init(&app, PK_VEHICLE_NONE, false);
+    pk_app_battery(&app, true, 4, true);
+    expect(app.low_battery && app.message == PK_MSG_LOW_BATT &&
+               strstr(pk_copy(app.message), "启动") == NULL,
+           "cat7 basic: low-battery entry message excludes vehicle start");
+
+    /* 3. BASIC has no Horn/Sentry/Port settings; PK_MSG_HOLD_DANGER stays 500ms generic. */
+    expect(strcmp(hold_danger, "长按执行") == 0 &&
+               strstr(hold_danger, "1.2s") == NULL,
+           "cat7 basic: PK_MSG_HOLD_DANGER stays generic without Pro 1.2s horn copy");
+    expect(quick != NULL && quick_cnt == 5,
+           "cat7 basic: quick settings stay scoped to 5 BASIC device items");
+    for (i = 0; i < quick_cnt; i++) {
+        expect(quick[i] != PK_SETTING_HORN &&
+                   quick[i] != PK_SETTING_SENTRY &&
+                   quick[i] != PK_SETTING_PORT,
+               "cat7 basic: Pro-only Horn/Sentry/Port rows absent from BASIC settings");
+    }
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -4650,6 +4689,7 @@ int main(void)
     test_lock_confirmation_verify_off_gate();
     test_home_primary_no_double_tap_delay();
     test_offline_reconnect_page_single_source();
+    test_remaining_identified_copy_basic();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

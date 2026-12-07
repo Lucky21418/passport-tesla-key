@@ -96,6 +96,27 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
             self.assertNotIn("闪灯", src)
             self.assertNotIn("鸣笛", src)
 
+    def test_remaining_identified_copy_basic(self) -> None:
+        copy_src = read("components/tesla_key/src/pk_copy.c")
+        pages = read("main/app_ui_pages.c")
+
+        m_low = re.search(r'\[PK_MSG_LOW_BATT\]\s*=\s*"([^"]+)"', copy_src)
+        self.assertIsNotNone(m_low)
+        self.assertEqual(m_low.group(1), "本机电量低，请充电，仍可锁车／开锁")
+        self.assertNotIn("启动", m_low.group(1))
+
+        m_hold = re.search(r'\[PK_MSG_HOLD_DANGER\]\s*=\s*"([^"]+)"', copy_src)
+        self.assertIsNotNone(m_hold)
+        self.assertEqual(m_hold.group(1), "长按执行")
+        self.assertNotIn("1.2s", m_hold.group(1))
+
+        main_page = function_body(pages, "app_ui_render_page_main")
+        self.assertIn("本机电量低，请充电，仍可闭锁", main_page)
+        self.assertNotIn("启动", main_page)
+        for pro_only in ("PK_SETTING_HORN", "PK_SETTING_SENTRY", "PK_SETTING_PORT",
+                         "状态未知", "状态未读取"):
+            self.assertNotIn(pro_only, pages)
+
 
 if __name__ == "__main__":
     unittest.main()

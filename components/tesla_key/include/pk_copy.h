@@ -91,7 +91,7 @@ typedef enum {
     PK_MSG_RECONNECTED,                /* 已连接，挡位／车速仍需检查 */
     PK_MSG_RECONNECT_STOPPED,          /* 自动重连已停止，请手动重连 */
     PK_MSG_RECONNECT_CANCELED,         /* 已停止重连，不补发 */
-    PK_MSG_LOW_BATT,                   /* 本机电量低，请充电，仍可闭锁 */
+    PK_MSG_LOW_BATT,                   /* 本机电量低，请充电，仍可锁车／开锁 */
     PK_MSG_STATUS_EXIT,                /* 退出后不后台读取；重进新读 */
     PK_MSG_EDITOR_RANGE,               /* 能力或范围未确认，不可编辑 */
     PK_MSG_EDITOR_INCOMPLETE,          /* 请完成每个参数选择 */
