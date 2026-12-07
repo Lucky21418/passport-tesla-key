@@ -72,6 +72,30 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertNotIn("锁车", m.group(1))
         self.assertNotIn("闭锁", m.group(1))
 
+    def test_offline_page_body_and_footer_single_source(self) -> None:
+        ui = read("main/app_ui.c")
+        pages = read("main/app_ui_pages.c")
+        util = read("components/tesla_key/src/pk_util.c")
+
+        footer_body = function_body(ui, "footer_for_page")
+        self.assertIn("case PK_PAGE_OFFLINE:", footer_body)
+        self.assertIn("pk_app_offline_footer_spec()", footer_body)
+        static_table = re.search(r"k_static_footers\[\]\s*=\s*\{(.*?)\};", footer_body, re.S)
+        self.assertIsNotNone(static_table)
+        self.assertNotIn("PK_PAGE_OFFLINE", static_table.group(1))
+
+        offline_body = function_body(pages, "app_ui_render_page_offline")
+        self.assertIn("pk_app_offline_body_spec()", offline_body)
+        self.assertIn("spec->top", offline_body)
+        self.assertIn("spec->mid", offline_body)
+        self.assertIn("spec->bot", offline_body)
+        for forbidden in ("前备箱", "重新连接", "后备箱", "闪灯", "鸣笛"):
+            self.assertNotIn(forbidden, offline_body)
+
+        for src in (ui, pages, util):
+            self.assertNotIn("闪灯", src)
+            self.assertNotIn("鸣笛", src)
+
 
 if __name__ == "__main__":
     unittest.main()

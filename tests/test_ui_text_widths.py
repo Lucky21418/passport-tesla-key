@@ -131,6 +131,10 @@ class UiTextWidthTest(unittest.TestCase):
             ("pair step desc 3", 182, "验证双域会话与本机钥匙", False),
             ("offline drive warn", 164, "驾驶中蓝牙断开", True),
             ("offline drive sub", 164, "勿依赖本设备，注意安全", False),
+            ("offline footer up", 74, "▲ 不可用", False),
+            ("offline footer dot", 84, "● 重连", False),
+            ("offline footer down", 74, "▼ 不可用", False),
+            ("offline footer sub", 224, "双击● 打开车辆列表", False),
         ]
         for name, box_w, txt, is16 in cases:
             w_px = measure_px(txt, is16, adv12, adv16, cp_to_gid)
@@ -213,7 +217,11 @@ class UiTextWidthTest(unittest.TestCase):
     def test_all_ui_and_copy_glyphs_exist_in_font(self):
         _, _, (cp_to_gid_12, cp_to_gid_16) = load_font_widths()
         missing = []
-        for rel in (*UI_SOURCE_FILES, "components/tesla_key/src/pk_copy.c"):
+        for rel in (
+            *UI_SOURCE_FILES,
+            "components/tesla_key/src/pk_copy.c",
+            "components/tesla_key/src/pk_util.c",
+        ):
             for idx, line in enumerate((REPO_ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
                 s = line.strip()
                 if s.startswith("#") or s.startswith("//") or s.startswith("/*") or s.startswith("*"):

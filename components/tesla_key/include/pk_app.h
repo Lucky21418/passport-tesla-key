@@ -423,6 +423,34 @@ bool pk_app_management_allowed(const pk_app_t *app, pk_mgmt_op_t op, bool curren
  */
 bool pk_vin_valid(const char *text, char out[PK_VIN_BUF]);
 
+typedef struct {
+    pk_action_t action;
+    const char *title;
+    const char *gesture;
+    const char *status_hint;
+    const char *active_hint;
+    const char *footer_enabled;
+    const char *footer_disabled;
+    bool        enabled;
+} pk_offline_zone_spec_t;
+
+typedef struct {
+    pk_offline_zone_spec_t top;
+    pk_offline_zone_spec_t mid;
+    pk_offline_zone_spec_t bot;
+    const char            *footer_sub;
+} pk_offline_body_spec_t;
+
+typedef struct {
+    const char *up;
+    const char *dot;
+    const char *down;
+    const char *sub;
+} pk_offline_footer_spec_t;
+
+const pk_offline_body_spec_t *pk_app_offline_body_spec(void);
+pk_offline_footer_spec_t pk_app_offline_footer_spec(void);
+
 #ifdef __cplusplus
 }
 #endif

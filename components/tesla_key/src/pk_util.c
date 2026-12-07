@@ -226,3 +226,53 @@ pk_action_t pk_app_primary(const pk_app_t *app)
     }
     return PK_ACTION_LOCK;
 }
+
+const pk_offline_body_spec_t *pk_app_offline_body_spec(void)
+{
+    static const pk_offline_body_spec_t k_spec = {
+        .top = {
+            .action = PK_ACTION_FRUNK_OPEN,
+            .title = "前备箱",
+            .gesture = "长按 ▲",
+            .status_hint = "请先重连",
+            .active_hint = NULL,
+            .footer_enabled = "▲ 前备箱",
+            .footer_disabled = "▲ 不可用",
+            .enabled = false,
+        },
+        .mid = {
+            .action = PK_ACTION_RECONNECT,
+            .title = "重新连接",
+            .gesture = "单击 ●",
+            .status_hint = "发起有界扫描连接",
+            .active_hint = "正在有界扫描...",
+            .footer_enabled = "● 重连",
+            .footer_disabled = "● 不可用",
+            .enabled = true,
+        },
+        .bot = {
+            .action = PK_ACTION_TRUNK_MOVE,
+            .title = "后备箱",
+            .gesture = "长按 ▼",
+            .status_hint = "请先重连",
+            .active_hint = NULL,
+            .footer_enabled = "▼ 后备箱",
+            .footer_disabled = "▼ 不可用",
+            .enabled = false,
+        },
+        .footer_sub = "双击● 打开车辆列表",
+    };
+    return &k_spec;
+}
+
+pk_offline_footer_spec_t pk_app_offline_footer_spec(void)
+{
+    const pk_offline_body_spec_t *spec = pk_app_offline_body_spec();
+    pk_offline_footer_spec_t footer;
+
+    footer.up = spec->top.enabled ? spec->top.footer_enabled : spec->top.footer_disabled;
+    footer.dot = spec->mid.enabled ? spec->mid.footer_enabled : spec->mid.footer_disabled;
+    footer.down = spec->bot.enabled ? spec->bot.footer_enabled : spec->bot.footer_disabled;
+    footer.sub = spec->footer_sub;
+    return footer;
+}
