@@ -269,6 +269,9 @@ static void update_footer(const pk_app_t *app, bool hold_active, pk_action_t hol
 
 void app_ui_init(void)
 {
+    memset(&s_ctx, 0, sizeof(s_ctx));
+    s_ctx.settings_rendered_start = -1;
+
     s_scr = lv_obj_create(NULL);
     style_reset_box(s_scr, COL_BG, 0, 0, 0);
 
@@ -318,6 +321,13 @@ static void ui_clean_body(void)
     s_ctx.settings_row_count = 0;
     s_ctx.settings_rendered_start = -1;
     memset(s_ctx.settings_rows, 0, sizeof(s_ctx.settings_rows));
+    s_ctx.main_rendered = false;
+    s_ctx.main_glance_ico_box = NULL;
+    s_ctx.main_glance_ico = NULL;
+    s_ctx.main_glance_title = NULL;
+    s_ctx.main_glance_sub = NULL;
+    s_ctx.main_glance_title_txt[0] = '\0';
+    s_ctx.main_glance_sub_txt[0] = '\0';
     lv_obj_clean(s_ctx.body);
 }
 
@@ -444,6 +454,53 @@ static bool try_update_settings_focus_incremental(const pk_app_t *app)
     return true;
 }
 
+static bool try_update_main_incremental(const pk_app_t *app)
+{
+    app_ui_main_glance_t want;
+    bool ico_changed;
+    bool alert_changed;
+
+    if (app->page != PK_PAGE_MAIN || !s_ctx.main_rendered ||
+        !s_ctx.main_glance_ico_box || !s_ctx.main_glance_ico ||
+        !s_ctx.main_glance_title || !s_ctx.main_glance_sub ||
+        s_ctx.main_low_battery != app->low_battery) {
+        return false;
+    }
+
+    app_ui_main_glance_spec(app, &want);
+    if (want.mode != s_ctx.main_mode) {
+        return false;
+    }
+
+    ico_changed = (want.ico != s_ctx.main_glance_ico_id);
+    alert_changed = (want.alert != s_ctx.main_glance_alert);
+    if (ico_changed || alert_changed) {
+        if (alert_changed) {
+            lv_obj_set_style_bg_color(s_ctx.main_glance_ico_box,
+                                      lv_color_hex(want.alert ? COL_ALERT_BG : COL_GICO_BG), 0);
+            lv_obj_set_style_border_color(s_ctx.main_glance_ico_box,
+                                          lv_color_hex(want.alert ? COL_ALERT : COL_GICO_BORDER), 0);
+        }
+        update_icon(s_ctx.main_glance_ico, want.ico, want.alert ? COL_ALERT : COL_WHITE);
+        s_ctx.main_glance_ico_id = want.ico;
+        s_ctx.main_glance_alert = want.alert;
+    }
+
+    if (strcmp(s_ctx.main_glance_title_txt, want.title) != 0) {
+        lv_label_set_text(s_ctx.main_glance_title, want.title);
+        snprintf(s_ctx.main_glance_title_txt, sizeof(s_ctx.main_glance_title_txt),
+                 "%s", want.title);
+    }
+
+    if (strcmp(s_ctx.main_glance_sub_txt, want.sub) != 0) {
+        lv_label_set_text(s_ctx.main_glance_sub, want.sub);
+        snprintf(s_ctx.main_glance_sub_txt, sizeof(s_ctx.main_glance_sub_txt),
+                 "%s", want.sub);
+    }
+
+    return true;
+}
+
 void app_ui_update(const pk_app_t *app)
 {
     uint64_t h;
@@ -486,12 +543,15 @@ void app_ui_update(const pk_app_t *app)
     if (try_update_settings_focus_incremental(app)) {
         return;
     }
+    if (try_update_main_incremental(app)) {
+        return;
+    }
 
     ui_clean_body();
 
     switch (app->page) {
     case PK_PAGE_MAIN:
-        app_ui_render_page_main(s_ctx.body, app);
+        app_ui_render_page_main(&s_ctx, app);
         break;
     case PK_PAGE_CARS:
         app_ui_render_page_cars(s_ctx.body, app);
@@ -524,7 +584,7 @@ void app_ui_update(const pk_app_t *app)
         app_ui_render_page_logs(s_ctx.body, app);
         break;
     default:
-        app_ui_render_page_main(s_ctx.body, app);
+        app_ui_render_page_main(&s_ctx, app);
         break;
     }
 }
