@@ -174,14 +174,14 @@ static footer_spec_t footer_for_hold(pk_action_t hold_act)
 static footer_spec_t footer_for_main(const pk_app_t *app)
 {
     const bool known_motion = pk_app_known_motion(app);
-    const char *hint = known_motion ? "双击● 状态" : "长按●设置 · 双击状态";
+    const char *hint = known_motion ? "长按● 车辆状态" : "长按● 车辆列表";
     pk_action_t prim;
 
     if (app->vehicle == PK_VEHICLE_NONE) {
-        return (footer_spec_t){ "▲ 不可用", "● 不可用", "▼ 不可用", "双击● 打开车辆列表", COL_MUTED };
+        return (footer_spec_t){ "▲ 不可用", "● 车辆列表", "▼ 不可用", "单击或长按● 车辆列表", COL_WHITE };
     }
     if (!app->connected) {
-        return (footer_spec_t){ "▲ 不可用", "● 重连", "▼ 不可用", "双击● 打开车辆列表", COL_WHITE };
+        return (footer_spec_t){ "▲ 不可用", "● 重连", "▼ 不可用", "长按● 车辆列表", COL_WHITE };
     }
     if (known_motion) {
         return (footer_spec_t){ "▲ 不可用", "● 闭锁", "▼ 不可用", hint, COL_WHITE };
@@ -193,7 +193,7 @@ static footer_spec_t footer_for_main(const pk_app_t *app)
             parked ? "▲ 前备箱" : "▲ 不可用",
             "● 查锁态",
             parked ? "▼ 后备箱" : "▼ 不可用",
-            "锁态未确认 · 单击查状态",
+            "锁态未确认 · 长按●列表",
             COL_WHITE
         };
     }
@@ -314,7 +314,7 @@ void app_ui_init(void)
     s_foot_down = create_lbl(s_foot, font_12(), COL_MUTED, 158, 2, 74, "▼ 后备箱");
     lv_obj_set_style_text_align(s_foot_down, LV_TEXT_ALIGN_RIGHT, 0);
 
-    s_foot_sub = create_lbl(s_foot, font_12(), COL_MUTED, 8, 18, 224, "长按●设置 · 双击状态");
+    s_foot_sub = create_lbl(s_foot, font_12(), COL_MUTED, 8, 18, 224, "长按● 车辆列表");
     lv_obj_set_style_text_align(s_foot_sub, LV_TEXT_ALIGN_CENTER, 0);
 
     s_has_sig = false;

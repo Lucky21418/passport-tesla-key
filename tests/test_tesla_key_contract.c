@@ -412,12 +412,17 @@ static void test_workflow_closure(void)
     expect(add_and_select(&app, VIN_A) >= 0, "add car A");
     expect(!app.connected && app.page == PK_PAGE_MAIN, "starts offline on MAIN");
 
-    /* Double-click ● on offline MAIN must still open PK_PAGE_CARS */
+    /* Short ● on offline MAIN immediately enters OFFLINE reconnect; double-click ● on
+     * PK_PAGE_OFFLINE still opens PK_PAGE_CARS (and long ● on MAIN opens PK_PAGE_CARS). */
     (void)pk_app_button_edge(&app, 100, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 150, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_OFFLINE && app.reconnect.active && !app.keys.deadline_valid,
+           "offline MAIN short-click enters OFFLINE immediately without 300ms wait");
     (void)pk_app_button_edge(&app, 250, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 300, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(app.page == PK_PAGE_CARS, "offline double-click opens CARS list");
+    (void)pk_app_button_edge(&app, 400, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 450, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS, "offline page double-click opens CARS list");
 
     /* Navigate to PK_LIST_ADD while offline and press ● -> enters PK_PAGE_VIN */
     app.car_focus = PK_LIST_ADD;
@@ -442,17 +447,15 @@ static void test_nocar_double_click_via_adc_ladder(void)
     pk_btn_adapter_init(&btn, &app);
     expect(app.vehicle == PK_VEHICLE_NONE && app.page == PK_PAGE_MAIN, "starts 0-car on MAIN");
 
-    /* Simulate realistic human double-click on middle ● (303 mV) with 100 ms press and 140 ms gap
-     * under 40 ms CONFIRM / 120 ms HOLD voltage lock. */
-    for (t = 100; t <= 600; t += 10) {
-        int mv = 3300;
-        if ((t >= 100 && t < 200) || (t >= 340 && t < 440)) {
-            mv = 303;
-        }
+    /* Single-click on middle ● (303 mV) via ADC ladder enters PK_PAGE_CARS immediately
+     * on release confirmation without waiting 300 ms PK_DOUBLE_MS. */
+    for (t = 100; t <= 260; t += 10) {
+        int mv = (t >= 100 && t < 200) ? 303 : 3300;
         (void)pk_btn_adapter_feed_mv(&btn, t, mv, true);
         (void)pk_app_tick(&app, t);
     }
-    expect(app.page == PK_PAGE_CARS, "0-car double-click via ADC ladder enters CARS");
+    expect(app.page == PK_PAGE_CARS && !app.keys.deadline_valid,
+           "0-car single-click via ADC ladder enters CARS immediately on release");
 }
 
 static void test_batch_1_to_3_regressions(void)
@@ -896,17 +899,24 @@ static void test_stable_branch_five_pillars(void)
     pk_app_ble_slots_full(&app);
     expect(app.message == PK_MSG_BLE_SLOTS_FULL && !app.reconnect.active,
            "NONCONN slots-full stops scan and sets prompt");
+    /* 5. Connected MAIN double-tap no longer jumps to STATUS; first release fires
+     *    primary immediately and STATUS is entered via long-● -> CARS -> PK_LIST_STATUS. */
     app.page = PK_PAGE_MAIN;
     app.connected = true;
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
     {
         pk_ms_t t0 = app.now + 100;
         (void)pk_app_button_edge(&app, t0, PK_KEY_DOT, PK_EDGE_PRESS);
         (void)pk_app_button_edge(&app, t0 + 40, PK_KEY_DOT, PK_EDGE_RELEASE);
+        expect(app.page == PK_PAGE_MAIN && app.has_pending &&
+               app.pending.kind == PK_PENDING_COMMAND && app.pending.action == PK_ACTION_LOCK &&
+               !app.keys.deadline_valid,
+               "connected MAIN single-click commits LOCK immediately on release");
         (void)pk_app_button_edge(&app, t0 + 120, PK_KEY_DOT, PK_EDGE_PRESS);
+        expect(app.page == PK_PAGE_MAIN && app.message == PK_MSG_BUSY_NO_QUEUE,
+               "second rapid press on MAIN stays rejected while busy, not opening STATUS");
         (void)pk_app_button_edge(&app, t0 + 160, PK_KEY_DOT, PK_EDGE_RELEASE);
     }
-    expect(app.page == PK_PAGE_STATUS,
-           "connected double-click opens the status page (new gesture contract)");
 }
 
 static void test_real_vehicle_ux_and_park_fixes(void)
@@ -3276,9 +3286,9 @@ static void test_double_click_option_e_regressions(void)
                "optE: median3 stays invalid when < 2 valid");
     }
 
-    /* 1. Fast double-click: 60 ms and 90 ms physical release gaps must
-     * produce a double-click (MAIN -> STATUS), never a single click, long
-     * press, or vehicle command write. */
+    /* 1. Fast double-click on secondary pages (PK_PAGE_CARS): 60 ms and 90 ms
+     * physical release gaps must produce a double-click (CARS -> MAIN), never
+     * a single click or long press; on PK_PAGE_MAIN, first tap commits immediately. */
     {
         const pk_ms_t gaps[2] = { 60u, 90u };
         size_t i;
@@ -3286,14 +3296,14 @@ static void test_double_click_option_e_regressions(void)
             pk_ms_t t = 1100u;
             pk_ms_t gap = gaps[i];
             setup_connected_main_for_keys(&app, &ad, &btn);
-            pk_app_vcsec_status(&app, false, PK_LOCK_READ_LOCKED);
+            app.page = PK_PAGE_CARS;
+            app.car_focus = PK_LIST_STATUS;
             feed_adc_span(&app, &btn, t, t + 100u, 303, true);          t += 100u;
             feed_adc_span(&app, &btn, t, t + gap, 2950, true);          t += gap;
             feed_adc_span(&app, &btn, t, t + 100u, 303, true);          t += 100u;
             feed_adc_span(&app, &btn, t, t + 500u, 2950, true);
-            expect(app.page == PK_PAGE_STATUS && g_cap_writes == 1 &&
-                   g_cap_frame.action == PK_ACTION_STATUS_READ,
-                   "optE: fast double-click (60/90 ms gap) opens STATUS, no LOCK/SETTINGS");
+            expect(app.page == PK_PAGE_MAIN && g_cap_writes == 0,
+                   "optE: fast double-click (60/90 ms gap) on CARS returns MAIN without opening STATUS");
         }
     }
 
@@ -3384,7 +3394,7 @@ static void test_double_click_option_e_regressions(void)
         feed_adc_span(&app, &btn, 1300u, 1360u, -1, false);
         expect(app.keys.down, "optE: 60 ms invalid ADC does not release DOT early");
         feed_adc_span(&app, &btn, 1360u, 1750u, 303, true);
-        expect(app.page == PK_PAGE_SETTINGS,
+        expect(app.page == PK_PAGE_CARS,
                "optE: DOT long-press still fires after 60 ms invalid ADC glitch");
     }
 
@@ -3394,25 +3404,27 @@ static void test_double_click_option_e_regressions(void)
         setup_connected_main_for_keys(&app, &ad, &btn);
         pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
         feed_adc_span(&app, &btn, 1100u, 1530u, 303, true);  /* 430 ms physical hold */
-        feed_adc_span(&app, &btn, 1530u, 2000u, 2950, true); /* release + >300 ms */
+        feed_adc_span(&app, &btn, 1530u, 1600u, 2950, true); /* immediate commit on release */
         expect(app.page == PK_PAGE_MAIN && g_cap_writes == 1 &&
                g_cap_frame.action == PK_ACTION_LOCK,
-               "optE: 430 ms physical hold commits single-click LOCK, not 500 ms SETTINGS");
+               "optE: 430 ms physical hold commits single-click LOCK on release, not 500 ms hold");
     }
 
     /* 7. Background park-grant expiry during an active double-click window
-     * must not clear deadline_valid. */
+     * on secondary pages (PK_PAGE_CARS) must not clear deadline_valid. */
     {
         setup_connected_main_for_keys(&app, &ad, &btn);
         grant_park(&app);
         app.grant.until = 1300u; /* expires mid-double-click window */
+        app.page = PK_PAGE_CARS;
+        app.car_focus = PK_LIST_STATUS;
         feed_adc_span(&app, &btn, 1100u, 1180u, 303, true);
         feed_adc_span(&app, &btn, 1180u, 1360u, 2950, true); /* grant expires at 1300 */
         expect(!app.has_grant && app.keys.deadline_valid,
                "optE: background grant expiry preserves active double-click deadline");
         feed_adc_span(&app, &btn, 1360u, 1440u, 303, true);
         feed_adc_span(&app, &btn, 1440u, 1520u, 2950, true);
-        expect(app.page == PK_PAGE_STATUS,
+        expect(app.page == PK_PAGE_MAIN,
                "optE: double-click completes across background grant expiry");
     }
 }
@@ -4222,24 +4234,33 @@ static void test_pro_p00_flash_horn_user_entry_nav(void)
     expect(count == 9 && has_flash && has_horn && !has_unscoped,
            "c07-entry: settings list includes FLASH, HORN, SENTRY, and PORT without unrelated Pro rows");
 
-    /* Real user path: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x2 -> FLASH -> short DOT */
+    /* Real user path: MAIN -> 500ms hold DOT -> CARS -> UP -> SETTINGS -> short DOT -> DOWN x2 -> FLASH -> short DOT */
     setup_connected_main_for_keys(&app, &ad, &btn);
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
     (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS,
+           "c07-entry: 500ms hold on MAIN opens CARS");
+    (void)pk_app_button_edge(&app, 1700u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1750u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.car_focus == PK_LIST_SETTINGS,
+           "c07-entry: UP from car slot 0 wraps to PK_LIST_SETTINGS");
+    (void)pk_app_button_edge(&app, 1800u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1850u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 1850u + PK_DOUBLE_MS + 10u);
     expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS,
-           "c07-entry: 500ms hold on MAIN opens SETTINGS at BRIGHTNESS");
+           "c07-entry: selecting PK_LIST_SETTINGS opens SETTINGS at BRIGHTNESS");
 
-    (void)pk_app_button_edge(&app, 1800u, PK_KEY_DOWN, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 1850u, PK_KEY_DOWN, PK_EDGE_RELEASE);
-    (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOWN, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 2050u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 2200u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2250u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 2300u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2350u, PK_KEY_DOWN, PK_EDGE_RELEASE);
     expect(app.focus == PK_SETTING_FLASH,
            "c07-entry: DOWN x2 reaches PK_SETTING_FLASH without direct focus assignment");
 
-    (void)pk_app_button_edge(&app, 2200u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 2300u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 2300u + PK_DOUBLE_MS + 10u);
+    (void)pk_app_button_edge(&app, 2400u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2500u + PK_DOUBLE_MS + 10u);
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_FLASH,
            "c07-entry: navigated FLASH short-press sends single PK_ACTION_FLASH");
 
@@ -4317,7 +4338,8 @@ static void test_pro_p02_no_driving_settings_entry(void)
     pk_ble_adapter_t ad;
     pk_btn_adapter_t btn;
 
-    /* Known motion: real 500ms hold DOT on MAIN must NOT enter SETTINGS and must NOT write. */
+    /* Known motion: real 500ms hold DOT on MAIN opens read-only PK_PAGE_STATUS
+     * (never SETTINGS or CARS), and UP on STATUS cannot enter CARS. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     app.moving = true;
     app.motion = PK_MOTION_TENDENCY;
@@ -4328,11 +4350,24 @@ static void test_pro_p02_no_driving_settings_entry(void)
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
     (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(app.page == PK_PAGE_MAIN && app.message == PK_MSG_DRV_MANAGEMENT &&
-               g_cap_writes == 0 && !app.has_pending,
-           "p02-no-drive: 500ms hold on MAIN stays on MAIN during known motion with 0 writes");
+    expect(app.page == PK_PAGE_STATUS && app.origin == PK_ORIGIN_DRIVING &&
+               app.has_pending && app.pending.kind == PK_PENDING_STATUS,
+           "p02-no-drive: 500ms hold on MAIN during known motion opens read-only STATUS");
+    (void)pk_app_button_edge(&app, 1700u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1740u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_STATUS,
+           "p02-no-drive: UP on driving STATUS cannot enter CARS");
+    (void)pk_app_button_edge(&app, 1800u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1840u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 1900u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1940u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_MAIN,
+           "p02-no-drive: double-● on driving STATUS returns to MAIN");
 
-    /* Vehicle management pages also remain refused during known motion. */
+    /* Vehicle management and settings pages remain refused during known motion. */
+    expect(!pk_app_navigate(&app, PK_PAGE_SETTINGS) && app.page == PK_PAGE_MAIN &&
+               app.message == PK_MSG_DRV_MANAGEMENT,
+           "p02-no-drive: PK_PAGE_SETTINGS still refused during known motion");
     expect(!pk_app_navigate(&app, PK_PAGE_CARS) && app.page == PK_PAGE_MAIN &&
                app.message == PK_MSG_DRV_MANAGEMENT,
            "p02-no-drive: PK_PAGE_CARS still refused during known motion");
@@ -4371,7 +4406,7 @@ static void test_pro_charge_port_c06_and_item17(void)
     pk_btn_adapter_t btn;
     int i;
 
-    /* 1. Real navigation: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x4 -> PORT -> short DOT opens
+    /* 1. Real navigation: MAIN -> 500ms hold DOT -> CARS -> UP -> SETTINGS -> DOWN x5 -> PORT -> short DOT opens
      * in-page editor with unselected target (PK_CAP_UNKNOWN), 0 writes, no wake.
      * Note: car_wash is intentionally left at default PK_CAP_UNKNOWN (never hand-set to NO). */
     setup_connected_main_for_keys(&app, &ad, &btn);
@@ -4389,20 +4424,26 @@ static void test_pro_charge_port_c06_and_item17(void)
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
     (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS, "port-c06: 500ms hold on MAIN opens CARS");
+    (void)pk_app_button_edge(&app, 1700u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1750u, PK_KEY_UP, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 1800u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1850u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 1850u + PK_DOUBLE_MS + 10u);
     expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS,
-           "port-c06: 500ms hold on MAIN opens SETTINGS");
+           "port-c06: selecting SETTINGS from CARS opens SETTINGS");
 
     for (i = 0; i < 5; i++) {
-        pk_ms_t t = 1800u + (pk_ms_t)(i * 150u);
+        pk_ms_t t = 2200u + (pk_ms_t)(i * 80u);
         (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
-        (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+        (void)pk_app_button_edge(&app, t + 30u, PK_KEY_DOWN, PK_EDGE_RELEASE);
     }
     expect(app.focus == PK_SETTING_PORT, "port-c06: DOWN x5 reaches PK_SETTING_PORT");
 
     g_cap_writes = 0;
-    (void)pk_app_button_edge(&app, 2500u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 2580u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 2580u + PK_DOUBLE_MS + 10u);
+    (void)pk_app_button_edge(&app, 2600u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2640u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 2640u + PK_DOUBLE_MS + 10u);
     expect(app.edit_open && app.edit_key == PK_SETTING_PORT &&
                app.draft.bool_enabled == PK_CAP_UNKNOWN && g_cap_writes == 0 && !app.has_pending,
            "port-c06: short DOT opens unselected OPEN/CLOSE editor with 0 writes and no wake");
@@ -4985,7 +5026,7 @@ static void test_pro_sentry_c07_and_d09(void)
     pk_btn_adapter_t btn;
     int i;
 
-    /* 1. Real navigation: MAIN -> 500ms hold DOT -> SETTINGS -> DOWN x4 -> SENTRY -> short DOT
+    /* 1. Real navigation: MAIN -> 500ms hold DOT -> CARS -> UP -> SETTINGS -> DOWN x4 -> SENTRY -> short DOT
      * opens in-page edit mode with unselected draft (PK_CAP_UNKNOWN), 0 writes, no wake.
      * Note: caps.sentry_known is left false (unread) and caps.action[SET_SENTRY] is default UNKNOWN. */
     setup_connected_main_for_keys(&app, &ad, &btn);
@@ -4997,13 +5038,20 @@ static void test_pro_sentry_c07_and_d09(void)
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
     (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS && g_cap_writes == 0,
+           "sentry-c07: 500ms hold on MAIN opens CARS with 0 writes (NoWake)");
+    (void)pk_app_button_edge(&app, 1700u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1750u, PK_KEY_UP, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 1800u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1850u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    pk_app_tick(&app, 1850u + PK_DOUBLE_MS + 10u);
     expect(app.page == PK_PAGE_SETTINGS && app.focus == PK_SETTING_BRIGHTNESS && g_cap_writes == 0,
-           "sentry-c07: 500ms hold on MAIN opens SETTINGS with 0 writes (NoWake)");
+           "sentry-c07: selecting SETTINGS from CARS opens SETTINGS with 0 writes (NoWake)");
 
     for (i = 0; i < 4; i++) {
-        pk_ms_t t = 1800u + (pk_ms_t)(i * 150u);
+        pk_ms_t t = 2200u + (pk_ms_t)(i * 70u);
         (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
-        (void)pk_app_button_edge(&app, t + 50u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+        (void)pk_app_button_edge(&app, t + 30u, PK_KEY_DOWN, PK_EDGE_RELEASE);
     }
     expect(app.focus == PK_SETTING_SENTRY && g_cap_writes == 0,
            "sentry-c07: DOWN x4 reaches PK_SETTING_SENTRY with 0 writes (NoWake)");
@@ -5123,7 +5171,7 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
     pk_ble_adapter_t ad;
     pk_btn_adapter_t btn;
 
-    /* 1. No-vehicle MAIN: double click enters PK_PAGE_CARS, 0 writes. */
+    /* 1. No-vehicle MAIN: short click enters PK_PAGE_CARS immediately on release, 0 writes. */
     pk_app_init(&app, PK_VEHICLE_NONE, false);
     app.awake = true;
     app.now = 1000u;
@@ -5132,12 +5180,11 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
            "low-sev-1: starts on MAIN with no vehicle");
     (void)pk_app_button_edge(&app, 1000u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 1060u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    (void)pk_app_button_edge(&app, 1120u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 1180u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(app.page == PK_PAGE_CARS && g_cap_writes == 0,
-           "low-sev-1: no-vehicle MAIN double click opens CARS with 0 writes");
+    expect(app.page == PK_PAGE_CARS && !app.keys.deadline_valid && g_cap_writes == 0,
+           "low-sev-1: no-vehicle MAIN short click opens CARS immediately with 0 writes");
 
-    /* 2. Unconnected MAIN: DOT click initiates reconnect, 0 writes, no queued action. */
+    /* 2. Unconnected MAIN: DOT short click initiates reconnect immediately on release,
+     *    0 writes, no queued action. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     pk_app_set_connected(&app, false);
     app.page = PK_PAGE_MAIN;
@@ -5145,12 +5192,12 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 2100u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 2160u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 2160u + PK_DOUBLE_MS + 10u);
-    expect(app.reconnect.active && g_cap_writes == 0 && !app.has_deferred && !app.has_pending,
-           "low-sev-1: unconnected MAIN DOT click starts reconnect with 0 writes and no queue");
+    expect(app.page == PK_PAGE_OFFLINE && app.reconnect.active && !app.keys.deadline_valid &&
+               g_cap_writes == 0 && !app.has_deferred && !app.has_pending,
+           "low-sev-1: unconnected MAIN DOT click starts reconnect immediately with 0 writes and no queue");
 
-    /* 3. Unknown motion + not parked + locked: primary is UNLOCK, DOT submits UNLOCK,
-     *    no park proof granted, frunk/trunk blocked. */
+    /* 3. Unknown motion + not parked + locked: primary is UNLOCK, DOT submits UNLOCK
+     *    immediately on release, no park proof granted, frunk/trunk blocked. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     pk_app_motion_unknown(&app);
     app.has_grant = false;
@@ -5162,10 +5209,9 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 3100u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 3160u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    pk_app_tick(&app, 3160u + PK_DOUBLE_MS + 10u);
     expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_UNLOCK &&
-               !pk_app_parked(&app) && !app.has_grant,
-           "low-sev-2: DOT click sends UNLOCK without granting park");
+               !app.keys.deadline_valid && !pk_app_parked(&app) && !app.has_grant,
+           "low-sev-2: DOT click sends UNLOCK immediately on release without granting park");
     app.has_pending = false;
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 4000u, PK_KEY_UP, PK_EDGE_PRESS);
@@ -5175,8 +5221,8 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
     expect(g_cap_writes == 0,
            "low-sev-2: frunk/trunk remain blocked when motion is unknown");
 
-    /* 4. Known motion: 500ms hold stays on MAIN with PK_MSG_DRV_MANAGEMENT, 0 writes;
-     *    double click still opens STATUS. */
+    /* 4. Known motion: 500ms hold opens read-only STATUS (never CARS/SETTINGS);
+     *    UP on STATUS stays on STATUS; double-● returns MAIN. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     app.moving = true;
     app.motion = PK_MOTION_TENDENCY;
@@ -5186,15 +5232,19 @@ static void test_pro_low_severity_ui_and_horn_guards(void)
     (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
     pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS + 10u);
     (void)pk_app_button_edge(&app, 1100u + PK_MAIN_HOLD_MS + 20u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(app.page == PK_PAGE_MAIN && g_cap_writes == 0 &&
-               app.message == PK_MSG_DRV_MANAGEMENT,
-           "low-sev-3: known-motion 500ms hold stays on MAIN with DRV_MANAGEMENT and 0 writes");
+    expect(app.page == PK_PAGE_STATUS && app.origin == PK_ORIGIN_DRIVING &&
+               app.has_pending && app.pending.kind == PK_PENDING_STATUS,
+           "low-sev-3: known-motion 500ms hold opens read-only STATUS");
+    (void)pk_app_button_edge(&app, 1800u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1840u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_STATUS,
+           "low-sev-3: known-motion UP on STATUS stays on STATUS");
     (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 2060u, PK_KEY_DOT, PK_EDGE_RELEASE);
     (void)pk_app_button_edge(&app, 2120u, PK_KEY_DOT, PK_EDGE_PRESS);
     (void)pk_app_button_edge(&app, 2180u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    expect(app.page == PK_PAGE_STATUS,
-           "low-sev-3: known-motion double click still opens STATUS");
+    expect(app.page == PK_PAGE_MAIN,
+           "low-sev-3: double click on STATUS returns to MAIN");
 
     /* 5. Horn arming cleared on invalidate, disconnect, sleep; aborted 1000ms hold disarms
      *    and never re-arms after double-click window; genuine short click arms; 1.2s hold sends once. */
@@ -5262,7 +5312,8 @@ static void test_pro_connect_ready_gating(void)
     pk_ble_adapter_t ad;
     pk_btn_adapter_t btn;
 
-    /* 1. Pre-session (!connected) on MAIN: ●, ▲, ▼ visibly reject without busy or waiting. */
+    /* 1. Pre-session (!connected) on MAIN: ●, ▲, ▼ visibly reject without busy or waiting;
+     *    releasing ● immediately enters OFFLINE reconnect without a 300 ms wait. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     pk_app_set_connected(&app, false);
     app.page = PK_PAGE_MAIN;
@@ -5273,6 +5324,9 @@ static void test_pro_connect_ready_gating(void)
                app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
            "pro-gating-1: MAIN ● while !connected visibly rejects without busy");
     (void)pk_app_button_edge(&app, 1160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_MAIN && app.reconnect.active &&
+               app.message == PK_MSG_RECONNECT_RUNNING && !app.keys.deadline_valid,
+           "pro-gating-1: MAIN ● release while !connected triggers reconnect handling immediately");
 
     expect(!pk_side_press(&app, PK_KEY_UP, 1200u) && !app.busy && !app.has_pending &&
                app.message == PK_MSG_RECONNECT_FIRST && g_cap_writes == 0,
@@ -6029,8 +6083,8 @@ static void test_lock_confirmation_verify_off_gate(void)
            g_cap_frame.action == PK_ACTION_VCSEC_WAKE_ONCE,
            "lconf-3b: asleep Infotainment cmd during LOCK_VERIFY cancels verify and enters WAKE_THEN");
 
-    /* 4. Boundary 3: Once observation updates before single-click commits,
-     *    pre-update key-down intent MUST NOT fire. */
+    /* 4. Boundary 3: Once observation updates while key-down intent is held
+     *    before release commits, pre-update key-down intent MUST NOT fire. */
     setup_connected_main_for_keys(&app, &ad, &btn);
     pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
     intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
@@ -6039,8 +6093,7 @@ static void test_lock_confirmation_verify_off_gate(void)
            "lconf-4: LOCK_VERIFY active");
     g_cap_writes = 0;
     (void)pk_app_button_edge(&app, 1200u, PK_KEY_DOT, PK_EDGE_PRESS);
-    (void)pk_app_button_edge(&app, 1240u, PK_KEY_DOT, PK_EDGE_RELEASE);
-    /* Observation arrives at 1300 ms (< 1240 + 300) and updates lock to LOCKED */
+    /* Observation arrives while ● is still held and updates lock to LOCKED */
     memset(cls, 0, sizeof(cls));
     memset(&pkt, 0, sizeof(pkt));
     pkt.request_id = app.pending.id;
@@ -6053,6 +6106,7 @@ static void test_lock_confirmation_verify_off_gate(void)
     pkt.complete = true;
     expect(pk_app_lock_packet(&app, &pkt) && app.vcsec_lock_state == PK_LOCK_READ_LOCKED,
            "lconf-4: verify observation completes");
+    (void)pk_app_button_edge(&app, 1240u, PK_KEY_DOT, PK_EDGE_RELEASE);
     (void)pk_app_tick(&app, 1240u + PK_DOUBLE_MS + 10u);
     expect(g_cap_writes == 0 && !app.has_pending &&
            app.message == PK_MSG_LOCK_CONFIRMED,
@@ -6077,6 +6131,178 @@ static void test_lock_confirmation_verify_off_gate(void)
            app.pending.kind == PK_PENDING_COMMAND && app.pending.action == PK_ACTION_LOCK &&
            g_cap_writes == 1,
            "lconf-5: silent probe does not block user LOCK");
+}
+
+static void test_home_primary_no_double_tap_delay(void)
+{
+    pk_app_t app;
+    pk_ble_adapter_t ad;
+    pk_btn_adapter_t btn;
+
+    /* 1. Connected MAIN primary actions commit IMMEDIATELY on release without
+     *    waiting PK_DOUBLE_MS (300 ms): LOCK, UNLOCK, and VCSEC_GET_STATUS_ONCE. */
+    {
+        static const struct {
+            bool valid;
+            pk_lock_read_t lock_state;
+            pk_action_t expected;
+            const char *label;
+        } cases[] = {
+            { false, PK_LOCK_READ_UNKNOWN,  PK_ACTION_VCSEC_GET_STATUS_ONCE, "unknown->GET_STATUS_ONCE" },
+            { true,  PK_LOCK_READ_UNLOCKED, PK_ACTION_LOCK,                  "unlocked->LOCK" },
+            { true,  PK_LOCK_READ_LOCKED,   PK_ACTION_UNLOCK,                "locked->UNLOCK" },
+        };
+        size_t i;
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            setup_connected_main_for_keys(&app, &ad, &btn);
+            if (cases[i].valid) {
+                pk_app_vcsec_status(&app, false, cases[i].lock_state);
+            }
+            (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+            expect(g_cap_writes == 0 && app.keys.down, "cat4: press does not prematurely fire");
+            (void)pk_app_button_edge(&app, 1150u, PK_KEY_DOT, PK_EDGE_RELEASE);
+            expect(g_cap_writes == 1 && g_cap_frame.action == cases[i].expected &&
+                   app.has_pending && app.busy && !app.keys.deadline_valid &&
+                   app.page == PK_PAGE_MAIN,
+                   cases[i].label);
+        }
+    }
+
+    /* 2. Double-tap ● on connected MAIN: first release fires primary immediately,
+     *    second press inside 300 ms is rejected with BUSY_NO_QUEUE (no queue, no
+     *    overwrite, no STATUS page jump). */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1150u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_LOCK &&
+           app.busy && app.has_pending && app.pending.kind == PK_PENDING_COMMAND,
+           "cat4: double-tap first release sends LOCK immediately");
+    (void)pk_app_button_edge(&app, 1250u, PK_KEY_DOT, PK_EDGE_PRESS);
+    expect(app.message == PK_MSG_BUSY_NO_QUEUE && g_cap_writes == 1 &&
+           app.page == PK_PAGE_MAIN && app.keys.consumed,
+           "cat4: double-tap second press rejected by command gate");
+    (void)pk_app_button_edge(&app, 1300u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_tick(&app, 1700u);
+    expect(g_cap_writes == 1 && app.page == PK_PAGE_MAIN &&
+           app.pending.kind == PK_PENDING_COMMAND,
+           "cat4: double-tap never opens STATUS or queues a second command");
+
+    /* 3. Category 3 preservation: during PK_PENDING_LOCK_VERIFY (busy=false),
+     *    short ● on MAIN commits immediately on release without 300 ms wait. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_UNLOCKED);
+    {
+        pk_intent_t intent = pk_app_make_intent(&app, PK_ACTION_LOCK);
+        expect(pk_app_commit(&app, &intent, 1100u), "cat4+3: initial LOCK");
+        expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+               "cat4+3: enter LOCK_VERIFY (!busy)");
+    }
+    g_cap_writes = 0;
+    (void)pk_app_button_edge(&app, 1200u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1240u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_LOCK &&
+           app.pending.kind == PK_PENDING_COMMAND && app.busy && !app.keys.deadline_valid,
+           "cat4+3: short ● during LOCK_VERIFY re-sends immediately on release");
+
+    /* 4. Stationary status entry via long-● -> CARS -> PK_LIST_STATUS, and
+     *    double-● back to CARS -> double-● back to MAIN. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_vcsec_status(&app, false, PK_LOCK_READ_LOCKED);
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
+    expect(app.page == PK_PAGE_CARS && g_cap_writes == 0,
+           "cat4: stationary MAIN long-● opens CARS without sending command");
+    (void)pk_app_button_edge(&app, 1650u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    while (app.car_focus != PK_LIST_STATUS) {
+        pk_ms_t t = app.now + 100u;
+        (void)pk_app_button_edge(&app, t, PK_KEY_DOWN, PK_EDGE_PRESS);
+        (void)pk_app_button_edge(&app, t + 40u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    }
+    (void)pk_app_button_edge(&app, 2200u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2240u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_tick(&app, 2240u + PK_DOUBLE_MS + 10u);
+    expect(app.page == PK_PAGE_STATUS && app.origin == PK_ORIGIN_LIST && g_cap_writes == 1,
+           "cat4: CARS -> PK_LIST_STATUS opens STATUS");
+    (void)pk_app_button_edge(&app, 2700u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2740u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 2820u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2860u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS, "cat4: double-● on STATUS returns to CARS");
+    (void)pk_app_button_edge(&app, 3000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3040u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 3120u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 3160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_MAIN, "cat4: double-● on CARS returns to MAIN");
+
+    /* 5. Driving MAIN: short-● commits LOCK immediately on release; long-● opens
+     *    read-only PK_PAGE_STATUS (never CARS/SETTINGS); double-● returns MAIN. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    app.moving = true;
+    app.motion = PK_MOTION_TENDENCY;
+    app.motion_until = app.now + 60000u;
+    expect(pk_app_primary(&app) == PK_ACTION_LOCK, "cat4 driving: primary is LOCK");
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1140u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(g_cap_writes == 1 && g_cap_frame.action == PK_ACTION_LOCK &&
+           !app.keys.deadline_valid,
+           "cat4 driving: short-● commits LOCK immediately on release");
+    expect(pk_app_command_result(&app, app.pending.id, PK_CMD_RESULT_ACCEPTED, true),
+           "cat4 driving: LOCK accepted");
+    {
+        pk_closure_t cls[PK_CLOSURE_COUNT];
+        pk_lock_packet_t pkt;
+        size_t i;
+        for (i = 0; i < PK_CLOSURE_COUNT; i++) {
+            cls[i] = PK_CLOSURE_CLOSED;
+        }
+        memset(&pkt, 0, sizeof(pkt));
+        pkt.request_id = app.pending.id;
+        pkt.authenticated = true;
+        pkt.correlated = true;
+        pkt.adapter_verified = true;
+        pkt.lock = PK_LOCK_READ_LOCKED;
+        pkt.closures = cls;
+        pkt.closures_complete = true;
+        pkt.complete = true;
+        expect(pk_app_lock_packet(&app, &pkt) && !app.has_pending,
+               "cat4 driving: LOCK verify completes");
+    }
+    (void)pk_app_button_edge(&app, 1300u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_tick(&app, 1300u + PK_MAIN_HOLD_MS);
+    expect(app.page == PK_PAGE_STATUS && app.origin == PK_ORIGIN_DRIVING,
+           "cat4 driving: long-● opens read-only STATUS");
+    (void)pk_app_button_edge(&app, 1850u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 1950u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 1990u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_STATUS, "cat4 driving: UP on STATUS cannot enter CARS");
+    (void)pk_app_button_edge(&app, 2100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2140u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 2220u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 2260u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_MAIN, "cat4 driving: double-● on STATUS returns MAIN");
+
+    /* 6. Unconnected MAIN (disconnected saved car): long-● opens CARS; short-●
+     *    starts reconnect immediately without 300 ms wait. */
+    setup_connected_main_for_keys(&app, &ad, &btn);
+    pk_app_set_connected(&app, false);
+    pk_app_cancel_reconnect(&app);
+    app.page = PK_PAGE_MAIN;
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
+    expect(app.page == PK_PAGE_CARS && !app.reconnect.active,
+           "cat4 offline: long-● on MAIN opens CARS directly");
+
+    /* 7. No-vehicle MAIN: short-● or long-● opens CARS immediately with 0 writes. */
+    pk_app_init(&app, PK_VEHICLE_NONE, false);
+    pk_ble_adapter_init(&ad);
+    pk_ble_adapter_attach(&app, &ad);
+    app.awake = true;
+    app.now = 1000u;
+    (void)pk_app_button_edge(&app, 1100u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_tick(&app, 1100u + PK_MAIN_HOLD_MS);
+    expect(app.page == PK_PAGE_CARS && !app.keys.deadline_valid,
+           "cat4 nocar: long-● on MAIN opens CARS directly");
 }
 
 int main(void)
@@ -6149,6 +6375,7 @@ int main(void)
     test_pro_low_severity_ui_and_horn_guards();
     test_pro_connect_ready_gating();
     test_lock_confirmation_verify_off_gate();
+    test_home_primary_no_double_tap_delay();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;

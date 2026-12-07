@@ -5,14 +5,15 @@
 /*
  * M14: navigation and page contract. This phase does not edit official
  * Stitch pages. Later firmware UI must honour: no new menu or find-car
- * page; parked double-● → list; driving double-● → read-only status;
- * wait/result ● only exits local wait; a page return must not let the
- * original press continue as a home-screen command.
+ * page; home short-● commits immediately without PK_DOUBLE_MS delay;
+ * parked long-● → list (which hosts status and settings); driving long-● →
+ * read-only status; wait/result ● only exits local wait; a page return must
+ * not let the original press continue as a home-screen command.
  *
  * List: ▲ cycles up; short ▼ cycles down (including stored cars → status /
  * settings); long ▼ on a stored car → delete confirm (default cancel) when
  * management allows; short-● selects / enters VIN / status / settings;
- * long-● home.
+ * double-● back home.
  *
  * Visual contract (for a later renderer, not implemented here):
  * Chinese ≥ PK_FONT_MIN_PX (12 px), top PK_CHROME_TOP_PX (22) /
