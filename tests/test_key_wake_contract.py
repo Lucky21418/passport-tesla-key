@@ -175,6 +175,29 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertIn('"状态未知"', port_blk)
         self.assertNotIn("状态未读取", pages)
 
+    def test_home_incremental_update_wiring(self) -> None:
+        ui = read("main/app_ui.c")
+        pages = read("main/app_ui_pages.c")
+
+        clean_body = function_body(ui, "ui_clean_body")
+        self.assertIn("s_ctx.main_rendered = false", clean_body)
+        self.assertIn("s_ctx.main_glance_sub = NULL", clean_body)
+
+        update_body = function_body(ui, "app_ui_update")
+        self.assertIn("try_update_main_incremental(app)", update_body)
+        self.assertLess(update_body.index("try_update_main_incremental(app)"),
+                        update_body.rindex("ui_clean_body()"))
+
+        inc_body = function_body(ui, "try_update_main_incremental")
+        self.assertIn("app->page != PK_PAGE_MAIN", inc_body)
+        self.assertIn("app_ui_main_glance_spec(app, &want)", inc_body)
+        self.assertIn("update_icon(", inc_body)
+        self.assertIn("lv_label_set_text(s_ctx.main_glance_title", inc_body)
+        self.assertIn("lv_label_set_text(s_ctx.main_glance_sub", inc_body)
+
+        main_page = function_body(pages, "app_ui_render_page_main")
+        self.assertIn("main_record_glance(", main_page)
+
 
 if __name__ == "__main__":
     unittest.main()

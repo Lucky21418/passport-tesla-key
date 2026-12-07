@@ -159,6 +159,24 @@ lv_obj_t *build_glance_card(lv_obj_t *parent, int y, int h,
     return card;
 }
 
+void ui_glance_card_refs(lv_obj_t *card, lv_obj_t **ico_box_out, lv_obj_t **ico_out,
+                         lv_obj_t **title_out, lv_obj_t **sub_out)
+{
+    lv_obj_t *ico_box = card ? lv_obj_get_child(card, 0) : NULL;
+    if (ico_box_out) {
+        *ico_box_out = ico_box;
+    }
+    if (ico_out) {
+        *ico_out = ico_box ? lv_obj_get_child(ico_box, 0) : NULL;
+    }
+    if (title_out) {
+        *title_out = card ? lv_obj_get_child(card, 1) : NULL;
+    }
+    if (sub_out) {
+        *sub_out = card ? lv_obj_get_child(card, 2) : NULL;
+    }
+}
+
 lv_obj_t *build_zone_card(lv_obj_t *parent, int y, int h,
                           bool focused, bool is_alert, bool disabled,
                           const char *title, const char *desc, const char *badge)

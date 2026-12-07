@@ -24,6 +24,8 @@ lv_obj_t *build_banner(lv_obj_t *parent, int y, app_icon_id_t ico, const char *t
 lv_obj_t *build_glance_card(lv_obj_t *parent, int y, int h,
                             app_icon_id_t ico, bool is_alert,
                             const char *title, const char *sub);
+void ui_glance_card_refs(lv_obj_t *card, lv_obj_t **ico_box_out, lv_obj_t **ico_out,
+                         lv_obj_t **title_out, lv_obj_t **sub_out);
 lv_obj_t *build_zone_card(lv_obj_t *parent, int y, int h,
                           bool focused, bool is_alert, bool disabled,
                           const char *title, const char *desc, const char *badge);

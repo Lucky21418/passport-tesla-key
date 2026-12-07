@@ -163,8 +163,103 @@ void app_ui_render_hold_gauge(app_ui_ctx_t *ctx, pk_action_t act,
     }
 }
 
-void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
+void app_ui_main_glance_spec(const pk_app_t *app, app_ui_main_glance_t *out)
 {
+    pk_action_t prim = pk_app_primary(app);
+    const char *msg = pk_copy(app->message);
+
+    if (!out) {
+        return;
+    }
+
+    if (app->vehicle == PK_VEHICLE_NONE) {
+        out->mode = APP_UI_MAIN_MODE_NONE;
+        out->ico = APP_ICON_TESLA_CAR;
+        out->alert = false;
+        out->title = "未添加车辆";
+        out->sub = (msg && msg[0]) ? msg : "按●进车辆列表添加";
+        return;
+    }
+
+    if (!app->connected) {
+        bool connecting = app->reconnect.active;
+        out->mode = connecting ? APP_UI_MAIN_MODE_OFFLINE_CONN : APP_UI_MAIN_MODE_OFFLINE_IDLE;
+        out->ico = APP_ICON_BT_OFF;
+        out->alert = false;
+        out->title = connecting ? "正在连接" : "请先重连";
+        out->sub = (msg && msg[0]) ? msg
+                                  : (connecting ? pk_copy(PK_MSG_RECONNECT_RUNNING)
+                                                : "单击●重连，不排队补发");
+        return;
+    }
+
+    if (app->moving) {
+        out->mode = APP_UI_MAIN_MODE_MOVING;
+        out->ico = APP_ICON_TESLA_CAR;
+        out->alert = false;
+        out->title = "行驶中";
+        out->sub = pk_copy(PK_MSG_TRUNK_UNAVAILABLE);
+        return;
+    }
+
+    if (prim == PK_ACTION_UNLOCK) {
+        out->mode = APP_UI_MAIN_MODE_UNLOCK;
+        out->ico = APP_ICON_TESLA_LOCK;
+        out->alert = false;
+        out->title = "已闭锁";
+        out->sub = (msg && msg[0]) ? msg : "车门已锁 · 单击●开锁";
+        return;
+    }
+
+    if (prim == PK_ACTION_VCSEC_GET_STATUS_ONCE) {
+        out->mode = APP_UI_MAIN_MODE_QUERY;
+        out->ico = APP_ICON_TESLA_CAR;
+        out->alert = false;
+        out->title = "锁态未确认";
+        out->sub = pk_copy_unknown_lock_subtitle(app->message);
+        return;
+    }
+
+    {
+        bool known_unlocked = (app->vcsec_status_valid &&
+                               app->vcsec_lock_state == PK_LOCK_READ_UNLOCKED) ||
+                              (app->has_grant && app->grant.locked_known && !app->grant.locked);
+        out->mode = APP_UI_MAIN_MODE_LOCK;
+        out->ico = known_unlocked ? APP_ICON_LOCK_OPEN : APP_ICON_TESLA_CAR;
+        out->alert = known_unlocked;
+        out->title = known_unlocked ? "未闭锁" : "已连接";
+        out->sub = (msg && msg[0]) ? msg
+                                  : (known_unlocked ? "车辆未锁 · 单击●闭锁" : "单击●闭锁 · 长按●列表");
+    }
+}
+
+static void main_record_glance(app_ui_ctx_t *ctx, lv_obj_t *card,
+                               const pk_app_t *app, app_ui_main_mode_t mode,
+                               app_icon_id_t ico, bool alert,
+                               const char *title, const char *sub)
+{
+    if (!ctx) {
+        return;
+    }
+    ui_glance_card_refs(card, &ctx->main_glance_ico_box, &ctx->main_glance_ico,
+                        &ctx->main_glance_title, &ctx->main_glance_sub);
+    ctx->main_low_battery = app->low_battery;
+    ctx->main_mode = mode;
+    ctx->main_glance_ico_id = ico;
+    ctx->main_glance_alert = alert;
+    snprintf(ctx->main_glance_title_txt, sizeof(ctx->main_glance_title_txt),
+             "%s", title ? title : "");
+    snprintf(ctx->main_glance_sub_txt, sizeof(ctx->main_glance_sub_txt),
+             "%s", sub ? sub : "");
+    ctx->main_rendered = (ctx->main_glance_ico_box != NULL &&
+                          ctx->main_glance_ico != NULL &&
+                          ctx->main_glance_title != NULL &&
+                          ctx->main_glance_sub != NULL);
+}
+
+void app_ui_render_page_main(app_ui_ctx_t *ctx, const pk_app_t *app)
+{
+    lv_obj_t *body = ctx->body;
     int y = 4;
     int zh = app->low_battery ? 42 : 52;
     int gap = app->low_battery ? 4 : 5;
@@ -177,9 +272,12 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
     }
 
     if (app->vehicle == PK_VEHICLE_NONE) {
-        build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
-                          "未添加车辆",
-                          (msg && msg[0]) ? msg : "按●进车辆列表添加");
+        const char *gtitle = "未添加车辆";
+        const char *gsub = (msg && msg[0]) ? msg : "按●进车辆列表添加";
+        lv_obj_t *card = build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
+                                           gtitle, gsub);
+        main_record_glance(ctx, card, app, APP_UI_MAIN_MODE_NONE,
+                           APP_ICON_TESLA_CAR, false, gtitle, gsub);
         y += 71;
         build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "未添加车辆");
         y += zh + gap;
@@ -191,11 +289,15 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
 
     if (!app->connected) {
         bool connecting = app->reconnect.active;
-        build_glance_card(body, y, 66, APP_ICON_BT_OFF, false,
-                          connecting ? "正在连接" : "请先重连",
-                          (msg && msg[0]) ? msg
-                                          : (connecting ? pk_copy(PK_MSG_RECONNECT_RUNNING)
-                                                        : "单击●重连，不排队补发"));
+        const char *gtitle = connecting ? "正在连接" : "请先重连";
+        const char *gsub = (msg && msg[0]) ? msg
+                                           : (connecting ? pk_copy(PK_MSG_RECONNECT_RUNNING)
+                                                         : "单击●重连，不排队补发");
+        lv_obj_t *card = build_glance_card(body, y, 66, APP_ICON_BT_OFF, false,
+                                           gtitle, gsub);
+        main_record_glance(ctx, card, app,
+                           connecting ? APP_UI_MAIN_MODE_OFFLINE_CONN : APP_UI_MAIN_MODE_OFFLINE_IDLE,
+                           APP_ICON_BT_OFF, false, gtitle, gsub);
         y += 71;
         build_zone_card(body, y, zh, false, false, true, "不可用", NULL, "请先重连");
         y += zh + gap;
@@ -210,9 +312,12 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
 
     if (app->moving) {
         /* Driving: main title, with closures-unavailable subtitle (PK_MSG_TRUNK_UNAVAILABLE). */
-        build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
-                          "行驶中",
-                          pk_copy(PK_MSG_TRUNK_UNAVAILABLE));
+        const char *gtitle = "行驶中";
+        const char *gsub = pk_copy(PK_MSG_TRUNK_UNAVAILABLE);
+        lv_obj_t *card = build_glance_card(body, y, 66, APP_ICON_TESLA_CAR, false,
+                                           gtitle, gsub);
+        main_record_glance(ctx, card, app, APP_UI_MAIN_MODE_MOVING,
+                           APP_ICON_TESLA_CAR, false, gtitle, gsub);
         y += 71;
         build_zone_card(body, y, zh, false, false, true, "前备箱", NULL, "行驶中不可用");
         y += zh + gap;
@@ -231,10 +336,13 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
         bool gwarn = false;
 
         if (prim == PK_ACTION_UNLOCK) {
+            lv_obj_t *card;
             gico = APP_ICON_TESLA_LOCK;
             gtitle = "已闭锁";
             gsub = (msg && msg[0]) ? msg : "车门已锁 · 单击●开锁";
-            build_glance_card(body, y, 66, gico, false, gtitle, gsub);
+            card = build_glance_card(body, y, 66, gico, false, gtitle, gsub);
+            main_record_glance(ctx, card, app, APP_UI_MAIN_MODE_UNLOCK,
+                               gico, false, gtitle, gsub);
             y += 71;
             build_zone_card(body, y, zh, false, false, false, "前备箱", NULL, side_hint);
             y += zh + gap;
@@ -242,10 +350,13 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
             y += zh + gap;
             build_zone_card(body, y, zh, false, false, false, "后备箱", NULL, trunk_hint);
         } else if (prim == PK_ACTION_VCSEC_GET_STATUS_ONCE) {
+            lv_obj_t *card;
             gico = APP_ICON_TESLA_CAR;
             gtitle = "锁态未确认";
             gsub = pk_copy_unknown_lock_subtitle(app->message);
-            build_glance_card(body, y, 66, gico, false, gtitle, gsub);
+            card = build_glance_card(body, y, 66, gico, false, gtitle, gsub);
+            main_record_glance(ctx, card, app, APP_UI_MAIN_MODE_QUERY,
+                               gico, false, gtitle, gsub);
             y += 71;
             build_zone_card(body, y, zh, false, false, false, "前备箱", NULL, side_hint);
             y += zh + gap;
@@ -253,6 +364,7 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
             y += zh + gap;
             build_zone_card(body, y, zh, false, false, false, "后备箱", NULL, trunk_hint);
         } else {
+            lv_obj_t *card;
             bool known_unlocked = (app->vcsec_status_valid &&
                                    app->vcsec_lock_state == PK_LOCK_READ_UNLOCKED) ||
                                   (app->has_grant && app->grant.locked_known && !app->grant.locked);
@@ -261,7 +373,9 @@ void app_ui_render_page_main(lv_obj_t *body, const pk_app_t *app)
             gwarn = known_unlocked;
             gsub = (msg && msg[0]) ? msg
                  : (known_unlocked ? "车辆未锁 · 单击●闭锁" : "单击●闭锁 · 长按●列表");
-            build_glance_card(body, y, 66, gico, gwarn, gtitle, gsub);
+            card = build_glance_card(body, y, 66, gico, gwarn, gtitle, gsub);
+            main_record_glance(ctx, card, app, APP_UI_MAIN_MODE_LOCK,
+                               gico, gwarn, gtitle, gsub);
             y += 71;
             build_zone_card(body, y, zh, false, false, false, "前备箱", NULL, side_hint);
             y += zh + gap;

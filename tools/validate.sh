@@ -178,6 +178,13 @@ run_static_checks() {
         tests/test_s4_identity_store.c main/port_nvs.c "${tesla_key_srcs[@]}" -lm \
         -o "${test_dir}/test_s4_identity_store"
     "${test_dir}/test_s4_identity_store"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
+        -Itests/ui_stubs -Imain "${tesla_key_inc[@]}" \
+        tests/test_home_incremental_update.c \
+        main/app_ui.c main/app_ui_pages.c main/ui_widgets.c \
+        "${tesla_key_srcs[@]}" -lm \
+        -o "${test_dir}/test_home_incremental_update"
+    "${test_dir}/test_home_incremental_update"
     rm -rf "${test_dir}"
     echo "Host tests: PASS"
     if [[ "${actionlint_skipped}" == 1 ]]; then
