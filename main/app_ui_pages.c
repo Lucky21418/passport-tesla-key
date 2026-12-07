@@ -793,13 +793,17 @@ void app_ui_render_page_offline(lv_obj_t *body, const pk_app_t *app)
                       drive_warn ? "勿依赖本设备，注意安全"
                                  : ((msg && msg[0]) ? msg : "车控已禁用，不排队补发"));
     build_zone_card(body, 75, 52, spec->top.enabled, false, !spec->top.enabled,
-                    spec->top.title, spec->top.gesture, spec->top.status_hint);
+                    spec->top.title,
+                    spec->top.enabled ? spec->top.gesture : NULL,
+                    spec->top.status_hint);
     build_zone_card(body, 132, 52, spec->mid.enabled, false, !spec->mid.enabled,
                     spec->mid.title,
-                    app->reconnect.active ? "正在有界扫描..." : spec->mid.status_hint,
-                    spec->mid.gesture);
+                    app->reconnect.active ? spec->mid.active_hint : spec->mid.status_hint,
+                    spec->mid.enabled ? spec->mid.gesture : spec->mid.status_hint);
     build_zone_card(body, 189, 52, spec->bot.enabled, false, !spec->bot.enabled,
-                    spec->bot.title, spec->bot.gesture, spec->bot.status_hint);
+                    spec->bot.title,
+                    spec->bot.enabled ? spec->bot.gesture : NULL,
+                    spec->bot.status_hint);
 }
 
 void app_ui_render_page_wait_or_result(lv_obj_t *body, const pk_app_t *app)

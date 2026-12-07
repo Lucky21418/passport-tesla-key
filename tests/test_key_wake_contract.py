@@ -91,10 +91,12 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertIn("不可用", unconn)
         self.assertIn("重新连接", unconn)
 
+        util = read("components/tesla_key/src/pk_util.c")
         self.assertIn("PK_PAGE_OFFLINE", ui)
-        self.assertIn("▲ 闪灯", ui)
-        self.assertIn("● 重连", ui)
-        self.assertIn("长▼ 鸣笛", ui)
+        self.assertIn("pk_app_offline_footer_spec()", ui)
+        self.assertIn("▲ 闪灯", util)
+        self.assertIn("● 重连", util)
+        self.assertIn("长▼ 鸣笛", util)
 
         footer_body = function_body(ui, "footer_for_main")
         self.assertIn("pk_app_known_motion(app)", footer_body)
@@ -109,6 +111,37 @@ class KeyWakeGuardWiringTest(unittest.TestCase):
         self.assertIn("● 开锁", unparked)
         self.assertIn("▲ 不可用", unparked)
         self.assertIn("▼ 不可用", unparked)
+
+    def test_offline_page_body_and_footer_single_source(self) -> None:
+        ui = read("main/app_ui.c")
+        pages = read("main/app_ui_pages.c")
+        util = read("components/tesla_key/src/pk_util.c")
+
+        footer_body = function_body(ui, "footer_for_page")
+        self.assertIn("case PK_PAGE_OFFLINE:", footer_body)
+        self.assertIn("pk_app_offline_footer_spec()", footer_body)
+        static_table = re.search(r"k_static_footers\[\]\s*=\s*\{(.*?)\};", footer_body, re.S)
+        self.assertIsNotNone(static_table)
+        self.assertNotIn("PK_PAGE_OFFLINE", static_table.group(1))
+
+        offline_body = function_body(pages, "app_ui_render_page_offline")
+        self.assertIn("pk_app_offline_body_spec()", offline_body)
+        self.assertIn("spec->top", offline_body)
+        self.assertIn("spec->mid", offline_body)
+        self.assertIn("spec->bot", offline_body)
+        self.assertIn("spec->top.enabled ? spec->top.gesture : NULL", offline_body)
+        self.assertIn("spec->bot.enabled ? spec->bot.gesture : NULL", offline_body)
+        self.assertIn("spec->mid.active_hint", offline_body)
+        for forbidden in ("寻车闪灯", "重新连接", "寻车鸣笛", "前备箱", "后备箱", "正在有界扫描..."):
+            self.assertNotIn(forbidden, offline_body)
+
+        spec_fn = function_body(util, "pk_app_offline_body_spec")
+        self.assertIn("PK_ACTION_FLASH", spec_fn)
+        self.assertIn("PK_ACTION_HONK", spec_fn)
+        self.assertIn("寻车闪灯", spec_fn)
+        self.assertIn("寻车鸣笛", spec_fn)
+        self.assertNotIn("前备箱", spec_fn)
+        self.assertNotIn("后备箱", spec_fn)
 
 
 if __name__ == "__main__":

@@ -6510,6 +6510,83 @@ static void test_pro_sentry_port_editor_focus_copy_exit(void)
     }
 }
 
+static void test_offline_reconnect_page_single_source(void)
+{
+    const pk_offline_body_spec_t *spec = pk_app_offline_body_spec();
+    pk_offline_footer_spec_t footer = pk_app_offline_footer_spec();
+    pk_app_t app;
+
+    /* 1. Pro offline body spec keeps Flash / Reconnect / Honk (never Frunk/Trunk). */
+    expect(spec != NULL, "cat6-pro offline: body spec non-null");
+    expect(spec->top.action == PK_ACTION_FLASH && !spec->top.enabled &&
+               strcmp(spec->top.title, "寻车闪灯") == 0 &&
+               strcmp(spec->top.gesture, "单击 ▲") == 0 &&
+               strcmp(spec->top.status_hint, "请先重连") == 0 &&
+               spec->top.action != PK_ACTION_FRUNK_OPEN,
+           "cat6-pro offline: top zone is disabled Flash");
+    expect(spec->mid.action == PK_ACTION_RECONNECT && spec->mid.enabled &&
+               strcmp(spec->mid.title, "重新连接") == 0 &&
+               strcmp(spec->mid.gesture, "单击 ●") == 0 &&
+               strcmp(spec->mid.status_hint, "发起有界扫描连接") == 0 &&
+               strcmp(spec->mid.active_hint, "正在有界扫描...") == 0,
+           "cat6-pro offline: mid zone is enabled Reconnect");
+    expect(spec->bot.action == PK_ACTION_HONK && !spec->bot.enabled &&
+               strcmp(spec->bot.title, "寻车鸣笛") == 0 &&
+               strcmp(spec->bot.gesture, "长按 ▼") == 0 &&
+               strcmp(spec->bot.status_hint, "请先重连") == 0 &&
+               spec->bot.action != PK_ACTION_TRUNK_MOVE,
+           "cat6-pro offline: bottom zone is disabled Honk");
+
+    /* 2. Footer spec derives from the same body spec and matches each key's enabled state. */
+    expect(strcmp(footer.up, spec->top.footer_disabled) == 0 &&
+               strcmp(footer.up, "▲ 不可用") == 0 &&
+               strcmp(spec->top.footer_enabled, "▲ 闪灯") == 0,
+           "cat6-pro offline: footer up derives from disabled Flash zone");
+    expect(strcmp(footer.dot, spec->mid.footer_enabled) == 0 &&
+               strcmp(footer.dot, "● 重连") == 0,
+           "cat6-pro offline: footer dot derives from enabled Reconnect zone");
+    expect(strcmp(footer.down, spec->bot.footer_disabled) == 0 &&
+               strcmp(footer.down, "▼ 不可用") == 0 &&
+               strcmp(spec->bot.footer_enabled, "长▼ 鸣笛") == 0,
+           "cat6-pro offline: footer down derives from disabled Honk zone");
+    expect(strcmp(footer.sub, spec->footer_sub) == 0 &&
+               strcmp(footer.sub, "双击● 打开车辆列表") == 0,
+           "cat6-pro offline: footer sub matches double-dot cars shortcut");
+
+    /* 3. Runtime key contract on PK_PAGE_OFFLINE: UP/DOWN never send or queue Flash/Honk;
+     *    single-dot reconnects, double-dot opens CARS. */
+    pk_app_init(&app, PK_VEHICLE_NONE, false);
+    expect(add_and_select(&app, VIN_A) >= 0, "cat6-pro offline: add car");
+    app.awake = true;
+    app.page = PK_PAGE_OFFLINE;
+
+    (void)pk_app_button_edge(&app, 100u, PK_KEY_UP, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 180u, PK_KEY_UP, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_OFFLINE && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST,
+           "cat6-pro offline: UP click on OFFLINE never sends Flash");
+
+    (void)pk_app_button_edge(&app, 2000u, PK_KEY_DOWN, PK_EDGE_PRESS);
+    (void)pk_app_tick(&app, 2000u + 1200u);
+    (void)pk_app_button_edge(&app, 3250u, PK_KEY_DOWN, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_OFFLINE && !app.has_pending &&
+               app.message == PK_MSG_RECONNECT_FIRST,
+           "cat6-pro offline: DOWN hold on OFFLINE never sends Honk");
+
+    (void)pk_app_button_edge(&app, 4000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 4040u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_tick(&app, 4040u + PK_DOUBLE_MS + 10u);
+    expect(app.page == PK_PAGE_OFFLINE && app.reconnect.active,
+           "cat6-pro offline: single ● on OFFLINE starts reconnect");
+
+    (void)pk_app_button_edge(&app, 5000u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5040u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    (void)pk_app_button_edge(&app, 5120u, PK_KEY_DOT, PK_EDGE_PRESS);
+    (void)pk_app_button_edge(&app, 5160u, PK_KEY_DOT, PK_EDGE_RELEASE);
+    expect(app.page == PK_PAGE_CARS,
+           "cat6-pro offline: double ● on OFFLINE opens CARS list");
+}
+
 int main(void)
 {
     test_unwired_not_success();
@@ -6582,6 +6659,7 @@ int main(void)
     test_lock_confirmation_verify_off_gate();
     test_home_primary_no_double_tap_delay();
     test_pro_sentry_port_editor_focus_copy_exit();
+    test_offline_reconnect_page_single_source();
     if (g_fail) {
         fprintf(stderr, "%d contract check(s) failed\n", g_fail);
         return 1;
